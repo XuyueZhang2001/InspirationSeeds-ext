@@ -5,6 +5,7 @@ Last modified: 2026-11-24 (renamed synthesize_v2_1.py -> synthesize.py; decompos
                2026-11-19 (default --output-dir data/synth; --exclude, default "screening": the
                screen_sources.py candidates in generate_source/screening/ are not synthesized)
                2026-11-18 (default --root hf_generate_source -> generate_source)
+               2026-11-28 (comments only: decomposed inputs are now 512 px)
                2026-11-17 (default --size 768 -> 1024, the target size of the original Inspiration Seeds)
 
 What changed in v2.1 (compared with synthesize_v2.py)
@@ -81,8 +82,8 @@ Notes
 * Models and loading are the same as in decompose_kmeans.py / decompose.py; the img2img
   pipeline reuses the decoder's unet, scheduler and movq. The SAE is not needed.
 * Resolution: targets are generated at --size (1024 by default, like the real source images
-  that serve as targets of unspecified samples). The decomposed inputs are 768 px
-  (decompose.py --size 768); they are upsampled to --size only to serve as img2img
+  that serve as targets of unspecified samples). The decomposed inputs are 512 px
+  (decompose.py --size 512; 768 px before 2026-11-28); they are upsampled to --size only to serve as img2img
   init images. recon.jpeg is used only through CLIP, so its resolution does not matter.
 """
 

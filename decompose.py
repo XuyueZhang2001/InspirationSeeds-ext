@@ -1,7 +1,9 @@
 """
 decompose.py (v7.2) -- adaptive SAE feature grouping with coverage expansion,
 input-based merging and an image-space subject kept in exactly one input.
-Last modified: 2026-11-24 (renamed decompose_v7_2.py -> decompose.py; the earlier k-means
+Last modified: 2026-11-28 (default --size 768 -> 512: the inputs are used at 512 px in training
+               anyway, and 512 / 50 steps looked as good after downscaling while being about 2x faster)
+               2026-11-24 (renamed decompose_v7_2.py -> decompose.py; the earlier k-means
                decompose.py is now decompose_kmeans.py, which also holds the shared loaders)
                2026-11-19 (default --output-dir groups_out -> output/decompose/v72)
                2026-11-18 (usage example: hf_samples/sources -> samples/sources, hf_v72 -> v72)
@@ -1032,9 +1034,9 @@ def main():
     # generation
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--steps", type=int, default=50, help="Kandinsky inference steps (decompose_kmeans.py uses 18)")
-    p.add_argument("--size", type=int, default=768,
-                   help="Kandinsky output size. 768 gives better decompositions than 512; for multi-reference "
-                        "training the inputs are downscaled to --ref-size (512) when they are cached")
+    p.add_argument("--size", type=int, default=512,
+                   help="Kandinsky output size. 512 (default since 2026-11-28) = the reference size of "
+                        "multi-reference training (cache_features.py --ref-size); 768 was used before")
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--alpha-r", type=float, default=0.7,
                    help="Fraction of the shared part kept in every input (1 = no shared-part scaling)")

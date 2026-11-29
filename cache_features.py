@@ -1,6 +1,7 @@
 """
 cache_features.py -- precompute VAE latents and prompt embeddings for multi-reference fine-tuning.
-Last modified: 2026-11-26 (--ref-augs: augmented versions of every input for reference augmentation)
+Last modified: 2026-11-28 (comments only: decomposed inputs are now 512 px)
+               2026-11-26 (--ref-augs: augmented versions of every input for reference augmentation)
                2026-11-16
 
 With everything cached, the training script only needs the transformer on the GPU.
@@ -8,8 +9,8 @@ With everything cached, the training script only needs the transformer on the GP
 * VAE latents (FLUX.1 Kontext VAE, mode of the latent distribution, normalized like the pipeline):
     every input image at --ref-size (512 -> [16, 64, 64]) and every target at --target-size
     (1024 -> [16, 128, 128]), as in the original Inspiration Seeds (512 px inputs, 1024 px
-    targets). The 768 px decomposed inputs are downscaled to --ref-size here; images of any
-    other size are resized as well, so all inputs and all targets have one resolution each.
+    targets). The decomposed inputs (512 px; 768 px before 2026-11-28) are resized to --ref-size
+    here if needed; images of any other size are resized as well, so all inputs and all targets have one resolution each.
     Non-square images are center-cropped first.
     Stored as <cache-dir>/latents/<key>.pt (bfloat16), key = multiref.data.cache_key(path, size).
 * Prompt embeddings: every template of multiref/prompts.py (T5 + CLIP, max_sequence_length 512),
