@@ -1,8 +1,9 @@
 """
 decompose.py (v7.2) -- adaptive SAE feature grouping with coverage expansion,
 input-based merging and an image-space subject kept in exactly one input.
-Last modified: 2026-11-28 (default --size 768 -> 512: the inputs are used at 512 px in training
-               anyway, and 512 / 50 steps looked as good after downscaling while being about 2x faster)
+Last modified: 2026-11-28 (argument parser and model loading moved into build_parser() / load_models(),
+               used by decompose_sweep.py; the method and its results are unchanged. --size stays 768:
+               512 was tried and gave more artifacts, e.g. animals that are not in the source)
                2026-11-24 (renamed decompose_v7_2.py -> decompose.py; the earlier k-means
                decompose.py is now decompose_kmeans.py, which also holds the shared loaders)
                2026-11-19 (default --output-dir groups_out -> output/decompose/v72)
@@ -145,6 +146,8 @@ Usage:
   python decompose.py --image-dir samples/sources --output-dir output/decompose/base_s1
   (output/decompose/ keeps the raw runs only; the folders used for training are copied by hand
    to data/no_main/)
+  For a grid of settings (top-k x clean-frac x seed) on many images use decompose_sweep.py: same
+  method and outputs, models loaded once, identical images generated once, several GPUs.
 """
 
 import argparse
@@ -997,9 +1000,10 @@ def process_image(image_path: Path, args, models):
 
 
 # --------------------------------------------------------------------------------------
-def main():
+def build_parser(require_source: bool = True) -> argparse.ArgumentParser:
+    """All options of decompose.py with their defaults (also used by decompose_sweep.py)."""
     p = argparse.ArgumentParser(description="decompose_v7.2: subject kept in one input, weakened in the others")
-    src = p.add_mutually_exclusive_group(required=True)
+    src = p.add_mutually_exclusive_group(required=require_source)
     src.add_argument("--image", help="One source image")
     src.add_argument("--image-dir", help="Folder of source images")
     p.add_argument("--output-dir", default="output/decompose/v72")
@@ -1034,9 +1038,10 @@ def main():
     # generation
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--steps", type=int, default=50, help="Kandinsky inference steps (decompose_kmeans.py uses 18)")
-    p.add_argument("--size", type=int, default=512,
-                   help="Kandinsky output size. 512 (default since 2026-11-28) = the reference size of "
-                        "multi-reference training (cache_features.py --ref-size); 768 was used before")
+    p.add_argument("--size", type=int, default=768,
+                   help="Kandinsky output size. 768 gives better decompositions than 512 (512 adds artifacts such "
+                        "as animals not in the source); for multi-reference training the inputs are downscaled "
+                        "to --ref-size (512) when they are cached")
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--alpha-r", type=float, default=0.7,
                    help="Fraction of the shared part kept in every input (1 = no shared-part scaling)")
@@ -1058,15 +1063,22 @@ def main():
                    help="Rescale every input to ||e||; auto = when alpha_r != 1 or the subject is weakened")
     p.add_argument("--debug-images", action="store_true",
                    help="Also decode R alone, the SAE bias alone, and each input without the shared group component")
-    args = p.parse_args()
+    return p
 
+
+def list_images(args):
+    """Source images of --image / --image-dir."""
     if args.image:
         paths = [Path(args.image)]
     else:
         paths = sorted(q for q in Path(args.image_dir).iterdir() if q.suffix.lower() in IMAGE_EXTS)
     if not paths:
         raise ValueError("No input images found.")
+    return paths
 
+
+def load_models(args):
+    """(prior, decoder, negative_emb, sae, subject model) for process_image; sets args.subject_map_dict."""
     prior, decoder, negative_emb = load_kandinsky()
     sae = load_sae()
     args.subject_map_dict = json.load(open(args.subject_map)) if args.subject_map else {}
@@ -1081,7 +1093,13 @@ def main():
                      "guidance": args.prior_guidance, "seed": args.prior_seed}
         prior.set_progress_bar_config(disable=True)
         subj_model = SubjectModel(prior, nouns, Path(args.text_cache), dim, prior_cfg)
-    models = (prior, decoder, negative_emb, sae, subj_model)
+    return prior, decoder, negative_emb, sae, subj_model
+
+
+def main():
+    args = build_parser().parse_args()
+    paths = list_images(args)
+    models = load_models(args)
 
     summary = []
     for path in tqdm(paths, desc="images"):

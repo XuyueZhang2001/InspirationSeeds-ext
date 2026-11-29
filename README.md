@@ -4,7 +4,7 @@ This repository builds on [Inspiration Seeds](https://arxiv.org/abs/2602.08615) 
 
 The long-term goal of this fork is to support **N input images with an optional designated main subject** (earlier plan: controllable per-image weight levels). The repository now covers data generation and a first fine-tuning pipeline:
 
-1. decomposing a source image into **N semantically distinct reference images** (N = 2–4, chosen per image, 512 px): **`decompose.py`** (adaptive SAE feature grouping + an image-space subject subspace), run over a grid of settings by **`run_sweep.sh`**;
+1. decomposing a source image into **N semantically distinct reference images** (N = 2–4, chosen per image, 768 px): **`decompose.py`** (adaptive SAE feature grouping + an image-space subject subspace), run over a grid of settings by **`decompose_sweep.py`** (or the slower `run_sweep.sh`);
 2. scoring the decompositions of the sweep and picking, per source image, one folder for the no-main pool and one for the main pool: **`score_sweep.py`** (CLIP / DINOv2 checks + a VLM; replaces the hand-picking and `screen_sources.py`);
 3. synthesizing **designated-subject target candidates** (1024 px): **`synthesize_sweep.py`** (the method of `synthesize.py` over a t × strength × seed grid): for every input designated as the main subject, targets pulled toward that input, so that the same input set gives different targets for different designations;
 4. picking **one target per main automatically**: **`score_synth.py`** (CLIP / DINOv2 checks + a VLM, calibrated on the earlier hand selection; object and attribute mains); the manual selection with **`select_targets.py`** remains available;
@@ -26,7 +26,8 @@ Earlier: 2026-11-23 (sweep and automatic scoring: `run_sweep.sh`, `score_sweep.p
 | **`decompose.py`** | **Recommended** decomposition: adaptive grouping of SAE features, coverage expansion, merging, shared-part weakening, subject kept in one input (see below) |
 | `decompose_groups.py`, `decompose_v4.py` … `decompose_v7_1.py` | Earlier versions of the adaptive decomposition, kept for comparison (history below) |
 | `decompose_kmeans.py` | Earlier fixed-K baseline (k-means into K = 2, 3, 4 clusters), formerly `decompose.py`; no longer documented, but keep it: it holds the shared loaders (`load_kandinsky`, `embed_image`, `load_sae`) imported by `decompose.py`, `synthesize.py` and the older scripts |
-| **`run_sweep.sh`** | Runs `decompose.py` (unchanged) once per setting of a `--top-k` × `--clean-frac` × `--seed` grid, then `score_sweep.py` (see *Sweep and automatic scoring*) |
+| **`decompose_sweep.py`** | **Recommended** sweep: `decompose.py` over a `--top-k` × `--clean-frac` × `--seed` grid with the models loaded once per GPU, identical images (recon, equal inputs) generated once, several GPUs; same outputs as `run_sweep.sh` (see *Sweep and automatic scoring*) |
+| `run_sweep.sh` | Earlier way of the same sweep: runs `decompose.py` once per setting on one GPU, then `score_sweep.py`; still works |
 | **`score_sweep.py`** | Scores every folder of a sweep (CLIP / DINOv2 checks, Qwen3-VL main-subject probabilities), picks per source image the best no-main folder (level 1) and the best main folder (level 2), writes a review (`_review/`) and optionally exports the picks to `data/no_main/` and `generate_source/` |
 | `screen_sources.py` | Superseded by `score_sweep.py` (level 2). Earlier first pass over `data/no_main/`: folders with at least two distinct, source-related subjects were copied to `generate_source/screening/` for the manual choice of synthesis sources |
 | **`synthesize_sweep.py`** | **Recommended** designated-subject target candidates: the method of `synthesize.py` over a 3 × 3 × 2 (t × strength × seed) grid per main, mains from `score.json` (object and attribute inputs) (see *Automatic target selection*) |
@@ -84,9 +85,11 @@ runs/                         training runs
 ```bash
 SRC=samples/sources
 
-# 1. decomposition sweep (512 px inputs): decompose.py for every top-k x clean-frac x seed
-#    setting, then score_sweep.py (review in output/decompose/sweep/_review/, nothing exported yet)
-./run_sweep.sh $SRC                         # default grid: TOPK="32 64" CLEAN="0.3 0.5 0.7" SEEDS="0 1"
+# 1. decomposition sweep (768 px inputs): decompose.py for every top-k x clean-frac x seed
+#    setting (default grid 32 64 x 0.3 0.5 0.7 x 0 1), then score_sweep.py
+#    (review in output/decompose/sweep/_review/, nothing exported yet)
+python decompose_sweep.py --image-dir $SRC --gpus 0-7
+python score_sweep.py --image-dir $SRC --gpus 0-7
 
 # 2. check the picks (_review/overview_*.jpeg, <stem>.jpeg), correct single images in
 #    output/decompose/sweep/overrides.csv if needed, rescore (seconds, everything is cached) and export:
@@ -120,7 +123,7 @@ python generate_multi.py --folder data/no_main/<folder> --main 2 --lora runs/v1/
 
 | Step | Resolution |
 |---|---|
-| Decomposed inputs (`decompose.py --size`) | 512 × 512 (768 × 768 before 2026-11-28; the 200 initial sources were decomposed at 768) |
+| Decomposed inputs (`decompose.py --size`) | 768 × 768 |
 | Synthesized targets (`synthesize.py --size`) | 1024 × 1024 (inputs upsampled as img2img init images) |
 | References in the model (`cache_features.py --ref-size`) | 512 × 512 (1024 tokens each), as in the original Inspiration Seeds |
 | Targets in the model (`cache_features.py --target-size`) and outputs | 1024 × 1024 (4096 tokens) |
@@ -218,7 +221,7 @@ Notation: $e$ is the CLIP image embedding of the source (Kandinsky 2.2 prior ima
 11. **Subject keeper.** The subject strength of each input is $\text{proj\_ratio}_i = \lVert P_{obj} e_i'\rVert / \lVert e_i'\rVert$. The input with the largest value (the **keeper**) keeps its subject unchanged; every other input is weakened:
     $$e_j'' = e_j' - (1 - \alpha_{obj})\, P_{obj}\, e_j' \quad (j \ne \text{keeper}), \qquad \text{rescaled to } \lVert e\rVert .$$
     Optional `--subject-restore` resets the keeper's subject component to the source level, for images where the subject is already weak in every input.
-12. **Decoding.** Each input embedding is decoded by Kandinsky 2.2 (`--steps` 50, `--size` 512), with the same `--seed` for every input.
+12. **Decoding.** Each input embedding is decoded by Kandinsky 2.2 (`--steps` 50, `--size` 768), with the same `--seed` for every input.
 
 Steps 9–11 replaced two earlier ideas that did not work: weakening the subject in *every* input (small subjects such as a kite disappeared from all inputs), and a separate subject input $S + \gamma P_{obj} e$ (often dominated by the SAE bias, i.e. an unrelated animal).
 
@@ -366,7 +369,7 @@ Defaults are the values in the code (updated 2026-11-14: `--clean-frac 0.3`, `--
 |---|---|---|
 | `--seed` | 1 | Kandinsky decoder seed, shared by all inputs. Changes only the rendering (layout, pose, details), not the embeddings or `groups.json`; weak content (small objects, weak groups) may appear for one seed and not another |
 | `--steps` | 50 | Kandinsky decoder steps |
-| `--size` | 512 | Output resolution. 512 = the reference size of the training (`cache_features.py --ref-size`); a comparison on 20 sources (2026-11-28) showed 512 px / 50 steps as good as 768 px downscaled to 512, at about half the time. 768 was the default before |
+| `--size` | 768 | Output resolution. 768 gives better decompositions than 512: 512 is about 2x faster but adds artifacts (e.g. animals that are not in the source; tried again 2026-11-28). For training the inputs are downscaled to 512 when they are cached (`cache_features.py --ref-size`) |
 
 ### Output
 
@@ -411,7 +414,7 @@ One folder per image: `<output-dir>/{image stem}_topk{top-k}_s{seed}_c{clean-fra
 
 ---
 
-## Sweep and automatic scoring (`run_sweep.sh`, `score_sweep.py`)
+## Sweep and automatic scoring (`decompose_sweep.py`, `score_sweep.py`)
 
 ### Goal
 
@@ -422,7 +425,34 @@ Every source image is decomposed with several settings, and the right setting de
 
 `decompose.py` is not changed. The picks of one image never depend on other images.
 
-### Sweep (`run_sweep.sh`)
+### Sweep (`decompose_sweep.py`)
+
+```bash
+python decompose_sweep.py --image-dir samples/sources --output-dir output/decompose/sweep --gpus 0-7
+python decompose_sweep.py --image samples/sources/14.jpeg --output-dir output/decompose/test \
+    --top-k-list 64 --clean-list 0.3 0.7 --seeds 1                     # quick test on the current GPU
+```
+
+Same method, outputs and folder layout as `run_sweep.sh` (below), faster:
+
+- the models are loaded once per GPU and every source image goes through all settings in one go;
+- **identical images are generated once**: every call of `decompose.generate` is looked up by (embedding bytes, seed, steps, size). `recon.jpeg` is decoded from the source embedding itself, so it is the same for every top-k / clean-frac of a seed (generated 2 times per image instead of 12), and two clean fractions can give exactly the same inputs. Every folder still gets its own `recon.jpeg` (used by `synthesize_sweep.py` / `score_synth.py`) and `input_*.jpeg`, identical to a separate run; the source embedding is cached the same way;
+- `--gpus 0-7`: one process per GPU, each on its share of the source images (round-robin by file name), logs in `<output-dir>/_logs/decompose_shard_<i>of<n>.log`; the images that are done can already be scored.
+
+`decompose.py` is not changed in its method: `decompose_sweep.py` calls `process_image()` with the two functions wrapped at run time, and reads every other `decompose.py` option (`--size`, `--steps`, `--alpha-r`, …), which applies to all settings. `<output-dir>/_logs/decompose_stats*.json` records, after every image, the images done, the images generated and reused, failures and the time; the launcher prints the totals. A stopped sweep continues where it stopped (folders with a `groups.json` are skipped, also those of a sweep started with `run_sweep.sh`). The per-run `summary.json` of `decompose.py` is not written.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--image` / `--image-dir` | – | Source images |
+| `--output-dir` | `output/decompose/sweep` | Sweep root |
+| `--top-k-list` | `32 64` | `--top-k` values (folder names use them as written) |
+| `--clean-list` | `0.3 0.5 0.7` | `--clean-frac` values |
+| `--seeds` | `0 1` | `--seed` values |
+| `--gpus` | – | `3`: run on GPU 3; `2,3` / `0-7`: one process per GPU |
+| `--shard` | – | `i/n`: only the i-th of n parts of the source images (used by `--gpus`) |
+| other `decompose.py` options | as in `decompose.py` | Passed to every setting; `--top-k`, `--clean-frac`, `--seed` are set by the lists |
+
+#### `run_sweep.sh` (earlier way, still works)
 
 ```bash
 ./run_sweep.sh samples/sources/14.jpeg      # one image
@@ -576,7 +606,7 @@ Input: decomposition folders written by `decompose.py` (2–4 inputs per folder)
 3. **Target embedding** for main input $k$ (one knob $t$, no per-image levels):
    $$e_T = (1 - t)\, e + t\, e_k, \qquad \text{rescaled to } \lVert e\rVert$$
    $t = 0$ is the source embedding, $t = 1$ is input $k$ itself. Moving toward $e_k$ amplifies group $k$ and attenuates the other groups.
-4. **Decoding with Kandinsky 2.2 img2img** at `--size` (1024 px, the size of the real source images that are the targets of unspecified samples): init image = `input_k.jpeg` (512 px, 768 px for older decompositions; upsampled to 1024), condition = $e_T$. The strength $s$ is the diffusers img2img strength, i.e. the fraction of the noise schedule applied to the init image; **larger $s$ = further from the main input**. About 0.4 keeps outline, details and colors; 0.7 keeps the rough layout and proportions; 0.9 almost ignores the init image. The number of denoising steps actually run is `int(steps * s)`. The img2img pipeline reuses the decoder's unet, scheduler and movq, so no extra weights are loaded.
+4. **Decoding with Kandinsky 2.2 img2img** at `--size` (1024 px, the size of the real source images that are the targets of unspecified samples): init image = `input_k.jpeg` (768 px, upsampled to 1024), condition = $e_T$. The strength $s$ is the diffusers img2img strength, i.e. the fraction of the noise schedule applied to the init image; **larger $s$ = further from the main input**. About 0.4 keeps outline, details and colors; 0.7 keeps the rough layout and proportions; 0.9 almost ignores the init image. The number of denoising steps actually run is `int(steps * s)`. The img2img pipeline reuses the decoder's unet, scheduler and movq, so no extra weights are loaded.
 5. **2 × 2 grid per main, chosen by class** (same seed for every cell):
 
    | Class | $t$ | $s$ | Reason |
@@ -640,7 +670,7 @@ Folders that already contain `synth_meta.json` are skipped unless `--overwrite` 
 | `--embed-only` | off | Add a reference column decoded from $e_T$ alone (no init image) |
 | `--seed` | 1 | Kandinsky seed, shared by every cell |
 | `--steps` | 50 | Kandinsky steps; img2img runs `int(steps * s)` of them. Use the value of the decomposition run |
-| `--size` | 1024 | Target resolution (1024 = size of the real source images); the 512 px inputs (768 px for older decompositions) are upsampled to it as img2img init images |
+| `--size` | 1024 | Target resolution (1024 = size of the real source images); the 768 px inputs are upsampled to it as img2img init images |
 | `--guidance-scale` | 4.0 | Decoder guidance scale |
 | `--tile` | 256 | Tile size in the overview image |
 | `--limit` | none | Only process the first N folders |
@@ -1346,7 +1376,7 @@ With weights, the projection could contradict what is visible (e.g. `high,low` t
 3. **Close mains barely change.** For close mains the selected targets are close to the reconstruction (`lift` +0.01 to +0.04).
 4. **Some mains have no usable cell**, and some change abruptly between $s = 0.4$ (near copy) and $s = 0.7$ (main lost).
 5. **Targets of different mains can look alike** when the inputs of a folder are similar; such input sets do not give useful counterfactual pairs.
-6. **Synthesized targets are Kandinsky images** (1024 px, generated from 512 px inputs, 768 px for older decompositions) and have a lower quality than the real source images used as targets of unspecified samples. Kandinsky 2.2 is mostly used at 512–768 px; at 1024 px check the overviews for repeated structures, and the far-class $s = 0.4$ cells for blur (the upsampled init image is kept the most there).
+6. **Synthesized targets are Kandinsky images** (1024 px, generated from 768 px inputs) and have a lower quality than the real source images used as targets of unspecified samples. Kandinsky 2.2 is mostly used at 512–768 px; at 1024 px check the overviews for repeated structures, and the far-class $s = 0.4$ cells for blur (the upsampled init image is kept the most there).
 
 ### Automatic target selection (`score_synth.py`)
 
