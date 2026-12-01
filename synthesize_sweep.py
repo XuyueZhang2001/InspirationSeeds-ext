@@ -1,6 +1,8 @@
 """
 synthesize_sweep.py -- designated-subject target candidates over a (t, strength, seed) grid.
-Last modified: 2026-11-24 (batched img2img: one call per main and strength; --gpus for several GPUs,
+Last modified: 2026-11-29 (--retry-unpicked: second round with more seeds only for the mains that got no
+               pick from score_synth.py; the results of the other mains are kept in synth_meta.json)
+               2026-11-24 (batched img2img: one call per main and strength; --gpus for several GPUs,
                --shard for manual splitting)
                2026-11-24 (attribute inputs are synthesized as mains by default; --no-attr-mains)
 
@@ -34,6 +36,18 @@ models and measurements as synthesize.py; what changes:
   a single process on GPU 3. Without --gpus the script runs on the default GPU. --shard i/n
   alone processes the i-th of n parts (0-based), e.g. to start the parts by hand.
 
+* Two rounds of seeds (--retry-unpicked). Most mains get a good target from one seed, so the grid can
+  first be run with one seed and only the mains without a pick get the second seed:
+      round 1   python synthesize_sweep.py --seeds 0 ...            then  python score_synth.py ...
+      round 2   python synthesize_sweep.py --seeds 0,1 --retry-unpicked ...   then score_synth.py again
+  Round 2 reads <output-dir>/_review/picks.csv (written by score_synth.py; --picks-csv for another
+  file) and processes only the mains listed there without a pick (and only their folders). Their
+  seed-0 cells are on disk and are reused, so only the new seed is generated; the grid (--close-t,
+  --close-s, --far-t, --far-s, --size, --steps, --guidance-scale) must be the same as in round 1. The
+  results of the other mains of a folder stay in synth_meta.json unchanged, so score_synth.py still
+  sees every main (and keeps the picks of round 1, its measurements are cached). The overview of a
+  retried folder is written to overview_retry.jpeg (retried mains only); overview.jpeg stays.
+
 File names: main{k}/t{t:.2f}_s{s:.2f}_seed{seed}.jpeg. synth_meta.json keeps the v2.1 layout
 (results -> cells) with an additional "seed" per cell; only the cells of the current grid and
 mains are listed (files of other cells stay on disk and are ignored).
@@ -46,11 +60,14 @@ Usage
     python synthesize_sweep.py --gpus 3                          # one process on GPU 3
     python synthesize_sweep.py --gpus 2,3                        # two processes on GPUs 2 and 3
     python synthesize_sweep.py --gpus 0-7                        # eight GPUs
+    python synthesize_sweep.py --seeds 0 --gpus 0-7              # round 1: one seed
+    python synthesize_sweep.py --seeds 0,1 --retry-unpicked --gpus 0-7   # round 2 (after score_synth.py)
 
 Then: python score_synth.py (see its docstring).
 """
 
 import argparse
+import csv
 import json
 import os
 import subprocess
@@ -128,13 +145,35 @@ def choose_mains(folder: Path, n: int, args):
     return mains, "score.json" + (" (objects + attributes)" if args.attr_mains else ""), names
 
 
+def folder_key(folder: Path, root: Path) -> str:
+    """Name of a synthesis folder as in score_synth.py (picks.csv "folder"): its path below the output root,
+    which is its path below --root, joined with "__"."""
+    rel = folder.relative_to(root)
+    return "__".join(rel.parts) if str(rel) != "." else folder.name
+
+
+def read_unpicked(path: Path):
+    """{folder name: {main, ...}} of the mains without a pick in a score_synth.py picks.csv."""
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found: run score_synth.py on round 1 first (or give --picks-csv)")
+    unpicked, n_rows = {}, 0
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            n_rows += 1
+            if not (row.get("pick") or "").strip():
+                unpicked.setdefault(row["folder"], set()).add(int(row["main"]))
+    n = sum(len(v) for v in unpicked.values())
+    print(f"--retry-unpicked: {n} of {n_rows} main(s) in {path} have no pick ({len(unpicked)} folder(s))")
+    return unpicked
+
+
 def settings(args) -> dict:
     """Generation settings that must match for a cell on disk to be reused."""
     return {"size": args.size, "steps": args.steps, "guidance_scale": args.guidance_scale}
 
 
 @torch.inference_mode()
-def process_folder(folder: Path, out: Path, args, models):
+def process_folder(folder: Path, out: Path, args, models, key: str = None):
     prior, decoder, img2img, negative_emb = models
     input_paths = list_inputs(folder)
     n = len(input_paths)
@@ -145,10 +184,20 @@ def process_folder(folder: Path, out: Path, args, models):
     if not mains:
         print(f"[skip] {folder}: no main ({mains_from if mains is None else 'no prominent object input'})")
         return None
+    retry = args.unpicked is not None
+    if retry:  # round 2: only the mains of this folder that got no pick
+        wanted = args.unpicked.get(key, set())
+        mains = [k for k in mains if k in wanted]
+        mains_from += " (retry: no pick in round 1)"
+        if not mains:
+            return None
 
     # cells already generated with the same settings are reused
     meta_path = out / "synth_meta.json"
-    done = {}
+    done, old_results = {}, {}
+    if retry and not meta_path.exists():
+        print(f"[skip] {out}: no synth_meta.json from round 1")
+        return None
     if meta_path.exists() and not args.overwrite:
         old = json.loads(meta_path.read_text())
         if old.get("sweep_version") != SWEEP_VERSION:
@@ -158,6 +207,7 @@ def process_folder(folder: Path, out: Path, args, models):
             print(f"[skip] {out}: generated with other settings {old.get('settings')} (use --overwrite)")
             return None
         done = {c["file"]: c for r in old.get("results", []) for c in r["cells"] if (out / c["file"]).exists()}
+        old_results = {r["main"]: r for r in old.get("results", [])}
     out.mkdir(parents=True, exist_ok=True)
     dtype = negative_emb.dtype
 
@@ -250,15 +300,26 @@ def process_folder(folder: Path, out: Path, args, models):
 
     title = (f"{folder.name}   candidates for score_synth.py; e_T = (1-t) e + t e_main, img2img init = main input\n"
              "close = cos(input, recon); main = cos(target, main); lift = main - close; margin = main - best other")
-    make_overview(rows, out / "overview.jpeg", title=title, tile=args.tile)
+    make_overview(rows, out / ("overview_retry.jpeg" if retry else "overview.jpeg"), title=title, tile=args.tile)
 
-    meta = {"sweep_version": SWEEP_VERSION, "folder": str(folder), "n_inputs": n, "mains": mains,
+    if retry:  # keep the round-1 results of the mains that were not retried
+        merged = dict(old_results)
+        merged.update({r["main"]: r for r in results})
+        all_results = [merged[k] for k in sorted(merged)]
+    else:
+        all_results = results
+    all_seeds = sorted({sd for r in all_results for sd in r.get("seeds", args.seeds)})
+    # mains that went through round 2 (in this or an earlier retry run)
+    retried = sorted(set(mains) | set(old.get("retried_mains") or [])) if retry else []
+    meta = {"sweep_version": SWEEP_VERSION, "folder": str(folder), "n_inputs": n,
+            "mains": [r["main"] for r in all_results],
             "mains_from": mains_from, "own": {str(i): v for i, v in own_names.items()},
             "close_threshold": args.close_threshold,
             "close_grid": {"t": args.close_t, "strength": args.close_s},
-            "far_grid": {"t": args.far_t, "strength": args.far_s}, "seeds": args.seeds,
+            "far_grid": {"t": args.far_t, "strength": args.far_s}, "seeds": all_seeds,
+            "retried_mains": retried,
             "settings": settings(args), "closeness": closeness, "classes": classes, "recon_source": recon_source,
-            "embedding_source": embedding_source, "results": results}
+            "embedding_source": embedding_source, "results": all_results}
     meta_path.write_text(json.dumps(meta, indent=2))
     return {"folder": str(folder), "output": str(out), "mains": mains, "mains_from": mains_from,
             "classes": [classes[k] for k in mains], "cells": sum(len(r["cells"]) for r in results), "new": n_new}
@@ -379,6 +440,11 @@ def main():
                    help="GPUs to use: '3' = one process on GPU 3, '2,3' or '0-7' = one process per GPU, folders "
                         "split between them (default: the default GPU, one process)")
     p.add_argument("--shard", default=None, help="i/n: only the i-th of n parts of the folders (0-based)")
+    p.add_argument("--retry-unpicked", action="store_true",
+                   help="Round 2: only the mains without a pick in <output-dir>/_review/picks.csv (score_synth.py), "
+                        "with the seeds given here; their existing cells are reused")
+    p.add_argument("--picks-csv", type=Path, default=None,
+                   help="picks.csv for --retry-unpicked (default: <output-dir>/_review/picks.csv)")
     args = p.parse_args()
     if args.batch_size < 1:
         raise ValueError("--batch-size must be >= 1")
@@ -407,6 +473,13 @@ def main():
     exclude = {x.strip() for x in args.exclude.split(",") if x.strip()}
     folders = find_folders(root, exclude)[: args.limit]
     print(f"Found {len(folders)} decomposition folder(s) under {root}")
+    args.unpicked = None
+    if args.retry_unpicked:
+        if args.overwrite:
+            raise ValueError("--retry-unpicked reuses the cells of round 1: do not combine it with --overwrite")
+        args.unpicked = read_unpicked(args.picks_csv or Path(args.output_dir) / "_review" / "picks.csv")
+        folders = [f for f in folders if folder_key(f, root) in args.unpicked]
+        print(f"--retry-unpicked: {len(folders)} folder(s) to process")
     if shard is not None:
         folders = folders[shard[0]::shard[1]]  # round-robin split, stable because find_folders sorts
         print(f"shard {shard[0]}/{shard[1]}: {len(folders)} folder(s)")
@@ -425,7 +498,8 @@ def main():
     summary, t0 = [], time.time()
     for folder in tqdm(folders, desc="folders"):
         rel = folder.relative_to(root)
-        res = process_folder(folder, out_root / (rel if str(rel) != "." else folder.name), args, models)
+        res = process_folder(folder, out_root / (rel if str(rel) != "." else folder.name), args, models,
+                             key=folder_key(folder, root))
         if res is not None:
             summary.append(res)
 

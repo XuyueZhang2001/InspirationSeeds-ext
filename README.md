@@ -817,7 +817,8 @@ Same method, models and measurements as `synthesize.py` (closeness class of ever
 - **Incremental**: cells already on disk with the same `--size` / `--steps` / `--guidance-scale` are not generated again; the grid can be extended later and an interrupted run continues.
 - **Batched**: the cells of one main with the same strength share the init image and the number of denoising steps and are generated in one img2img call (3 t × 2 seeds = 6 images, `--batch-size`); every image keeps its own seeded generator, so the noise is that of a single-image call.
 - **Several GPUs**: `--gpus 2,3` (or `0-7`) starts one process per listed GPU and splits the folders round-robin between them; logs in `data/synth/_logs/shard_<i>of<n>.log`, summaries merged into `sweep_summary.json` at the end. `--gpus 3` runs one process on GPU 3. `--shard i/n` processes only the i-th of n parts (0-based), e.g. to start the parts by hand in separate terminals. On one A100 a single image already uses the GPU fully, so batching gains little; the speed-up comes from the number of GPUs.
-- Files: `data/synth/<folder>/main<k>/t{t}_s{s}_seed{seed}.jpeg`, `synth_meta.json` (layout of v2.1, plus `seed` per cell), `overview.jpeg`.
+- **Two rounds of seeds** (`--retry-unpicked`, 2026-11-29): most mains get a good target from one seed, so round 1 runs the grid with `--seeds 0`, `score_synth.py` picks, and round 2 (`--seeds 0,1 --retry-unpicked`) generates the second seed only for the mains without a pick in `<output-dir>/_review/picks.csv` (`--picks-csv` for another file). Their seed-0 cells are reused; the grid and `--size` / `--steps` / `--guidance-scale` must be the same as in round 1. The results of the other mains stay in `synth_meta.json`, so a second `score_synth.py` run sees every main (round-1 picks and measurements are kept from the caches); the overview of a retried folder goes to `overview_retry.jpeg`. Then `score_synth.py` again.
+- Files: `data/synth/<folder>/main<k>/t{t}_s{s}_seed{seed}.jpeg`, `synth_meta.json` (layout of v2.1, plus `seed` per cell; `retried_mains` after round 2), `overview.jpeg`.
 
 ```bash
 python synthesize_sweep.py                  # generate_source -> data/synth
@@ -826,6 +827,8 @@ python synthesize_sweep.py --seeds 1        # half the cost: one seed
 python synthesize_sweep.py --no-attr-mains  # object mains only
 python synthesize_sweep.py --gpus 3         # one process on GPU 3
 python synthesize_sweep.py --gpus 2,3       # two processes on GPUs 2 and 3, folders split between them
+python synthesize_sweep.py --seeds 0 --gpus 0-7                     # round 1, then score_synth.py
+python synthesize_sweep.py --seeds 0,1 --retry-unpicked --gpus 0-7  # round 2, then score_synth.py again
 ```
 
 ### Main kinds
