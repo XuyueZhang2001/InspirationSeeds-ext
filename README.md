@@ -11,7 +11,8 @@ The long-term goal of this fork is to support **N input images with an optional 
 5. building the training data: **`build_dataset.py`** and **`cache_features.py`**;
 6. fine-tuning FLUX.1 Kontext dev (new LoRA; the main image is marked by its position id) on 2–4 reference images with an optional main image: **`train_multiref.py`**; evaluation with **`eval_multiref.py`**, inference with **`generate_multi.py`**.
 
-Last README update: 2026-11-24 (automatic target selection: `synthesize_sweep.py`, `score_synth.py`, attribute mains on by default).
+Last README update: 2026-12-03 (current training recipe: 30000 steps, weight averaging, low-lr / high-noise stage, see *Training recipe*; `average_lora.py`, `check_main_target.py`, main guidance in `eval_multiref.py`; results of the full runs in *Current findings*; dataset cleaning plan in *Next steps*).
+Earlier: 2026-11-24 (automatic target selection: `synthesize_sweep.py`, `score_synth.py`, attribute mains on by default).
 Earlier: 2026-11-24 (scripts renamed: `decompose_v7_2.py` → `decompose.py`, `synthesize_v2_1.py` → `synthesize.py`, the earlier k-means `decompose.py` → `decompose_kmeans.py`).
 Earlier: 2026-11-23 (sweep and automatic scoring: `run_sweep.sh`, `score_sweep.py`).
 
@@ -39,7 +40,9 @@ Earlier: 2026-11-23 (sweep and automatic scoring: `run_sweep.sh`, `score_sweep.p
 | **`build_dataset.py`** | Training / validation manifests: unspecified samples (decomposition + source image) and designated samples (decomposition + kept targets) |
 | **`cache_features.py`** | Caches VAE latents (references 512 px, targets 1024 px) and the prompt embeddings, so training only needs the transformer |
 | **`train_multiref.py`** | LoRA fine-tuning of FLUX.1 Kontext dev with 2–4 references and an optional main image (default: marked by position id $t = 3$); pool schedule, designation gap, validation images, checkpoints, overfitting test |
-| **`eval_multiref.py`** | Designation gap and first-position bias of a checkpoint, with rotation images |
+| **`eval_multiref.py`** | Designation gap and first-position bias of a checkpoint, copy rate / input and target accuracy on generated images, rotation images; optionally with main guidance (`--main-guidance`) |
+| **`average_lora.py`** | Averages the LoRA weights of several checkpoints of one run (weight averaging against the checkpoint-to-checkpoint oscillation of a constant learning rate); the output is a checkpoint folder for `eval_multiref.py` / `--init-lora` |
+| **`check_main_target.py`** | Consistency of every picked designated target with its main input (CLIP / DINOv2 margins, closeness) from the `score_synth.py` caches; worst-first sheets, optional join with eval results |
 | **`generate_multi.py`** | Inference with 2–4 images and an optional main image (`--main k`), with a trained LoRA (and role embedding for `--role embed`) |
 | `check_multiref.py` | Sanity checks of the multi-reference conditioning against the stock Kontext pipeline, plus baseline images of the base model |
 | `multiref/` | Shared code: prompt templates (`prompts.py`), manifest / cache helpers (`data.py`), reference encoding, position ids, role embedding and pipeline (`conditioning.py`), training data sampling (`train_data.py`) |
@@ -115,10 +118,11 @@ python check_multiref.py --folder data/no_main/<folder>
 python train_multiref.py --data-dir data/multiref --output-dir runs/overfit --overfit 8 \
     --max-steps 1500 --warmup-steps 50 --grad-accum 1 --val-every 100 --image-every 250 --save-every 500
 python eval_multiref.py --checkpoint runs/overfit/checkpoint-001500
-python train_multiref.py --data-dir data/multiref --output-dir runs/v1 --max-steps 10000
+#    full training: two stages + weight averaging, see *Training recipe* (train_multiref.py, average_lora.py)
 
-# 7. inference (default role tid, as in training)
-python generate_multi.py --folder data/no_main/<folder> --main 2 --lora runs/v1/checkpoint-010000/lora
+# 7. inference (default role tid, as in training) with the averaged LoRA of the second stage
+python generate_multi.py --folder data/no_main/<folder> --main 2 \
+    --lora runs/v4_lowlr_hs_avg/checkpoint-avg_003000-006000/lora
 ```
 
 | Step | Resolution |
@@ -939,6 +943,35 @@ Results on the hand-picked v2.1 data (14 folders, 41 mains, 164 cells of 2 × 2 
 - **Attribute mains** (15): by hand all material, pattern and shape mains were kept (7 / 7), but only 4 of 8 color, scene and style mains; the 3 false accepts are mains rejected by hand that `attr_weak` cannot stop (the presence answers saturate near 1: `attr_weak` rejected 0 kept / 2 dropped cells).
 - **Ranking.** `p_main` and `fusion` are almost binary (0 or 1), so among the passing candidates the score is decided by `dino_main` and `distinct`; top-1 agreement is about 0.5 and `--fit-weights` finds no clearly better weights (best: $w_{struct} = 0$, top-1 0.56). Several cells of one main are often acceptable while only one or two were kept by hand, so a pick outside the hand set is not necessarily wrong; the ranking is kept as it is.
 
+### Consistency of the picks (`check_main_target.py`, 2026-12-03)
+
+A designated sample says "the main is input $k$, the target is $T$". If $T$ does not resemble input $k$ more than the other inputs, the sample teaches that the main can be ignored. Typical case: an input whose own concept is a material / texture was decoded by Kandinsky as an unrelated animal (*carrier object*, e.g. "mesh fabric" rendered as a mouse), the VLM still labels it with the concept name (the multiple-choice question only offers the source inventory), and the synthesized target only took its texture. `check_main_target.py` measures every pick from the cached CLIP / DINOv2 values of `score_synth.py` (no model is loaded):
+
+| Metric | Definition |
+|---|---|
+| `clip_margin` | CLIP(T, input $k$) − max over the other inputs of CLIP(T, input $i$); < 0: T is closer to another input |
+| `dino_margin` | the same with DINOv2 (structure) |
+| `closeness` | CLIP(input $k$, recon); did not separate hallucinated inputs in practice |
+
+```bash
+python check_main_target.py --review-dir data/selection_v2/review --data-dir data/multiref_v2 \
+    --synth-root data/synth_v2 --eval "runs/v4_full*/checkpoint-*/eval*/copy.csv" \
+    --out outputs/main_target_check
+```
+
+Output: a table per main concept type (share with `clip_margin` < 0, `dino_margin` < 0, both < 0), the eval results joined by `clip_margin` bin (`--eval`), `main_target.csv` (one line per designated sample, used for filtering) and `sheet_<metric>_XX.jpeg` (worst samples first: main input, target, recon, other inputs).
+
+**Permanent exclusion** of inconsistent mains: copy the synth root, set them to `none` in its `overrides.csv` and export again (the caches are copied along, so nothing is recomputed if `--decomp-root` / `--source-dir` / `--inventory-dir` are the same as before; otherwise the CLIP / DINOv2 measurements are recomputed once, with the same values). Overrides are applied after the picks of all mains are made, so the other picks do not change.
+
+```bash
+rsync -a --exclude '_review' --exclude '_logs' data/synth_v2/ data/synth_v2_clean/
+# data/synth_v2_clean/overrides.csv: folder,main,none for every pick with clip_margin < 0 and dino_margin < 0
+python score_synth.py --synth-root data/synth_v2_clean <same options as the first export> \
+    --lift-min <value> --export-review data/selection_v2_clean_<name>/review
+```
+
+Every run rewrites `<synth-root>/_review/`; copy `cells.csv`, `picks.csv`, `summary.json` elsewhere before the next run if the groups should be compared. Results on `data/synth_v2` are in *Current findings*.
+
 ---
 
 ## Training data (`build_dataset.py`, `cache_features.py`)
@@ -953,6 +986,19 @@ Results on the hand-picked v2.1 data (14 folders, 41 mains, 164 cells of 2 × 2 
 - **Input consistency.** The designated targets were synthesized on `generate_source/`, a copy of part of `data/no_main` (main picks of `score_sweep.py`, which are exported to both folders; earlier: `screen_sources.py` + manual review). For every review folder the inputs are compared byte by byte with the folder of the same name in `--decomp-root`; if identical, the `data/no_main` paths are used (both pools share the cached latents), otherwise the inputs of the synthesis are kept and the folder is reported, because a target must come with the inputs it was synthesized from.
 - **Split by source image**, stratified: `--val-frac` (10 %) of the sources that have designated samples and 10 % of the others go to validation, so validation contains both pools.
 - **No ratio in the manifests.** The share of the two pools is decided during training by the pool schedule (see below); the manifests only record the pool of every sample, and the input order is shuffled at training time.
+- **The split changes with the designated pool.** The two groups of sources are shuffled separately, so removing the designated samples of even one source reshuffles the whole designated group and moves many sources between train and validation. Earlier checkpoints have then seen part of the new validation set. To change the designated pool of an existing dataset and keep its evaluations comparable, build into a temporary folder, keep the old `val.jsonl` and take as training set every new sample whose source is not an old validation source:
+
+  ```bash
+  python build_dataset.py --decomp-root data/no_main_v2 --review-dir data/selection_v2_clean_lift000/review \
+      --source-dir samples/source_v2 --output-dir data/_tmp_multiref_lift000
+  # train.jsonl = all samples of _tmp (train + val) whose "stem" is not in data/multiref_v2/val.jsonl
+  #               (optionally minus the ids with clip_margin < 0 in check_main_target.py's main_target.csv)
+  # val.jsonl   = copy of data/multiref_v2/val.jsonl
+  python cache_features.py --manifest-dir data/multiref_v2_lift000 --cache-dir data/multiref_v2/cache \
+      --target-size 1024 --ref-augs 4      # only the new target paths are encoded
+  ```
+
+  Train with `--data-dir data/multiref_v2_lift000 --cache-dir data/multiref_v2/cache`. The latents are keyed by path, so several datasets can share one cache.
 
 Output (`--output-dir`, default `data/multiref`): `train.jsonl`, `val.jsonl` (one sample per line: `id`, `stem`, `pool`, `folder`, `n_inputs`, `inputs`, `main` (0-based or null), `targets`, `cells`) and `stats.json` (counts per split, pool and number of inputs; review folders whose inputs differ from `--decomp-root`).
 
@@ -1079,6 +1125,53 @@ python cache_features.py --manifest-dir data/multiref --ref-augs 4 --aug-preview
 python train_multiref.py --data-dir data/multiref --output-dir runs/v3_aug --ref-aug-prob 0.5 ...
 ```
 
+### Training recipe (current best, 2026-12-03)
+
+Data `data/multiref_v2` (1528 sources; train 1432 unspecified / 1470 designated samples, validation 159 / 171), 4 GPUs × `--grad-accum 1` = 4 samples per step, `tid` with $t = 3$, reference augmentation. Four steps:
+
+```bash
+# 1. long run, constant learning rate (key settings; the exact ones are in runs/v4_full/args.json)
+python train_multiref.py --gpus 0,1,2,4 --data-dir data/multiref_v2 --output-dir runs/v4_full \
+    --ref-aug-prob 0.5 --max-steps 30000 --grad-accum 1 --lr 3e-4 \
+    --unspec-schedule 0.5 --designated-sigma logit_normal --designated-sigma-mean 1.0 \
+    --val-every 500 --save-every 2000
+
+# 2. average the checkpoints of the plateau (22000-30000)
+python average_lora.py --checkpoints runs/v4_full/checkpoint-0{22,24,26,28,30}000 \
+    --output runs/v4_full_avg/checkpoint-avg_022000-030000
+
+# 3. low learning rate, higher noise for designated samples, from the average
+python train_multiref.py --gpus 0,1,2,4 --data-dir data/multiref_v2 --output-dir runs/v4_lowlr_hs \
+    --init-lora runs/v4_full_avg/checkpoint-avg_022000-030000/lora \
+    --ref-aug-prob 0.5 --max-steps 6000 --grad-accum 1 --lr 1e-4 --warmup-steps 100 \
+    --unspec-schedule 0.4 --designated-sigma logit_normal --designated-sigma-mean 1.5 \
+    --val-every 500 --image-every 1000 --save-every 1000
+
+# 4. average again (3000-6000) = the model to use
+python average_lora.py --checkpoints runs/v4_lowlr_hs/checkpoint-00{3,4,5,6}000 \
+    --output runs/v4_lowlr_hs_avg/checkpoint-avg_003000-006000
+```
+
+Why each step (details and numbers in *Current findings*):
+
+- **Step 1** learns the designation on the full data. The validation loss plateaus from about step 18000, there is no overfitting (each main is seen about 40 times in 30000 steps; copying started at about 90 views in the 200-source pilot), but with a constant learning rate the LoRA wanders around the plateau: from checkpoint to checkpoint the outputs switch between "follows the main" and "every main gives the same image" (validation `target_acc` 0.42–0.77 between steps 20000 and 30000).
+- **Step 2** removes most of this oscillation: the average of 22000–30000 is better than every single checkpoint except a lucky one and needs no checkpoint selection.
+- **Step 3** strengthens the designation where it is decided. At high $\sigma$ the model decides the composition, which is what the designation should change; `--designated-sigma-mean 1.5` (median $\sigma$ 0.82, 55 % of the designated samples above 0.8, instead of 35 %) concentrates the designated updates there, `--unspec-schedule 0.4` gives 60 % designated samples, `--lr 1e-4` keeps the step size small around the averaged weights.
+- **Step 4**: single checkpoints of step 3 still oscillate (`input_acc` 0.77 vs 0.88 for the average).
+
+**Checkpoint selection.** Use averaged weights and the image-level validation metrics of `eval_multiref.py` (`target_acc`, `input_acc`, `cos_main` against `cos_target_input`, `near_copy_rate`, `cos_target`), not the loss-level gap and not the sample images of three folders: the checkpoint with the largest `gap_s0.9` of step 3 (5000) had the lowest `target_acc` (0.64), and checkpoints that look collapsed in the sample images can be average on the validation set.
+
+**Inference.** The model of step 4 needs no main guidance (`target_acc` 0.75, `near_copy_rate` 0.02); `--main-guidance 1.25 --main-guidance-min-sigma 0.5` at most. With $w$ = 1.5 it already starts to copy the main (`near_copy_rate` 0.09, `cos_main` above `cos_target_input`). For the model of step 2, $w$ = 1.5 was the best weight.
+
+### Weight averaging (`average_lora.py`)
+
+```bash
+python average_lora.py --checkpoints runs/<run>/checkpoint-0{22,24,26,28,30}000 \
+    --output runs/<run>_avg/checkpoint-avg_022000-030000 [--weights ...]
+```
+
+Averages the LoRA tensors (`lora_A` and `lora_B` separately, in float32, saved in the original dtype with the adapter metadata) and the role embedding if present; copies `args.json` of the run to `<output>/../args.json`, so `eval_multiref.py --checkpoint <output>` and `train_multiref.py --init-lora <output>/lora` work as with any checkpoint. Only average checkpoints of **one** run (the factors of different runs are not aligned). The script reports on a few random modules `err` (error of averaging the factors instead of the products $BA$; small is fine), `spread` (how far the checkpoints are apart) and `shrink` (norm of the averaged update relative to a single one; much below 1 would weaken the LoRA). Write the output to a separate run folder so that scripts listing `checkpoint-XXXXXX` of the original run are not confused.
+
 ### Overfitting test
 
 `--overfit N` trains on about N fixed training samples: whole designated folders with all their mains (counterfactual pairs) up to about N / 2 samples, one target per main, filled up with unspecified samples (first those of the same folders). The same samples are used for validation and the gap, and the pools are drawn 50 : 50 unless `--unspec-schedule` is given.
@@ -1143,7 +1236,16 @@ The settings (role, layout, `--main-t`, LoRA, data, overfit subset, seed) are re
 | `target_acc` | share where target $k$ is more similar to the output than every target of the other mains (chance 1 / n mains) | image-level designation accuracy (folders with ≥ 2 mains) |
 | `near_copy_rate_no_main` | no-main images with $\max_j \cos(\text{out}, \text{input}_j) \ge$ `--copy-max` | one input copied although nothing is designated |
 
-`cos_target_input` (similarity of the kept target to its main input) is reported for reference: when it is itself high, outputs that follow the target are also close to the input. Compare with `--base-only`, which copies one reference under every condition. Per-main values are in `summary.json` (`copy.per_main`) and the console; `copy.csv` has one line per image, `copy_overview.jpeg` shows the images (red caption = copy) and `copy/` the generated images. With 8 designated samples and 2 seeds this generates about 20 images (≈ 28 denoising steps each); `--copy-seeds 0` skips it.
+`cos_main` (mean CLIP similarity of the output to its main input) should approach `cos_target_input` (similarity of the kept target to its main input), but not exceed it much: below it the designation is followed too weakly, clearly above it the main is copied. When `cos_target_input` is itself high, outputs that follow the target are also close to the input. `cos_target` (similarity of the output to its own target) measures how close the outputs get in absolute terms; main guidance raises `target_acc` without changing it, the training recipe raised it (0.70 → 0.73).
+
+**Main guidance** (`--main-guidance w`, `--main-guidance-min-sigma s`, role `tid` / `embed`): every designated image of the copy rate and of the rotation images is generated with $v = v_{none} + w\,(v_{main} - v_{none})$ at the steps with $\sigma \ge s$, as in `generate_multi.py`; the "no main" pass uses the cached base prompt. The loss metrics do not depend on $w$. The output goes to `<checkpoint>/eval_mg<w>_ms<s>/`, so the plain evaluation in `<checkpoint>/eval/` is kept; guided steps cost two forward passes (about 1.5–1.7× the time).
+
+```bash
+python eval_multiref.py --checkpoint <ckpt> --split val --max-samples 32 \
+    --main-guidance 1.5 --main-guidance-min-sigma 0.5
+```
+
+One evaluation with `--max-samples 32` takes about 1.5–2 h on one A100 (mostly the copy-rate images); run several checkpoints on several GPUs in parallel. With 32 samples the accuracies have a noise of about ±0.08. Compare with `--base-only`, which copies one reference under every condition. Per-main values are in `summary.json` (`copy.per_main`) and the console; `copy.csv` has one line per image, `copy_overview.jpeg` shows the images (red caption = copy) and `copy/` the generated images. With 8 designated samples and 2 seeds this generates about 20 images (≈ 28 denoising steps each); `--copy-seeds 0` skips it.
 
 Output (default `<checkpoint>/eval/`): `summary.json` (overall and per $\sigma$, copy metrics), `per_sample.csv`, `copy.csv`, `copy_overview.jpeg`, and `rotation_<folder>.jpeg` for `--image-folders` (2) designated folders: per seed one row "no main, input $i$ first" and one row "main = input $i$". If the first row changes with the first input in the same way as the second row, the first position acts as the main image. With `tid` no position is special, so `bias` should stay at the base model's value.
 
@@ -1157,7 +1259,8 @@ Output (default `<checkpoint>/eval/`): `summary.json` (overall and per $\sigma$,
 | `--max-samples`, `--sigmas`, `--noises` | the run's `--gap-samples`, `--gap-sigmas`, `--gap-noises` | Designated samples, $\sigma$ values, noise draws |
 | `--image-folders`, `--image-seeds`, `--image-steps` | 2, 2, 28 | Rotation images (0 folders = none); `--image-steps` also for the copy images |
 | `--copy-seeds`, `--copy-max` | 2, 0.80 | Seeds per designated sample for the copy rate (0 = none); near-copy threshold |
-| `--output-dir` | `<checkpoint>/eval` | Output folder |
+| `--main-guidance`, `--main-guidance-min-sigma` | 1 (off), 0 | Main guidance of the designated images (see above) |
+| `--output-dir` | `<checkpoint>/eval`, with main guidance `<checkpoint>/eval_mg<w>_ms<s>` | Output folder |
 
 ### Parameters (`train_multiref.py`)
 
@@ -1314,6 +1417,46 @@ $t = 3$ against $t = 2$ (same subset, seed and settings; gap / `gap_s0.9` / `gap
 - **Normal runs are undertrained**: with `--lr 1e-4`, 3000 steps and about 20 draws per designated sample, no gap appears; the data (20 sources, 14 designated folders, 1 designated validation folder) is also too small to measure generalization.
 - The training loss printed every 10 steps is dominated by the random $\sigma$ and pool of each sample; trends show only in the fixed validation loss and the gap.
 
+### Full runs on `data/multiref_v2` (2026-11-30 – 2026-12-03)
+
+Validation split, `eval_multiref.py --max-samples 32` (accuracies ± about 0.08); `cos_target_input` = 0.68 for every row (the same targets):
+
+| Model | $w$ | copy | near | `input_acc` | `target_acc` | `cos_main` | `cos_target` |
+|---|---|---|---|---|---|---|---|
+| `v4_full` step 14000 | 1 | 0.09 | 0.02 | 0.53 | 0.50 | 0.56 | 0.66 |
+| `v4_full` step 20000 / 22000 | 1 | 0.17 / 0.22 | 0.00 / 0.02 | 0.72 / 0.84 | 0.70 / 0.77 | 0.60 / 0.63 | 0.67 / 0.69 |
+| `v4_full` steps 24000 – 30000 | 1 | 0.03 – 0.19 | 0.00 – 0.02 | 0.47 – 0.67 | 0.42 – 0.56 | 0.54 – 0.59 | 0.63 – 0.67 |
+| average 18000 – 30000 | 1 | 0.16 | 0.03 | 0.64 | 0.58 | 0.61 | 0.69 |
+| **average 22000 – 30000** | 1 | 0.19 | 0.02 | 0.77 | 0.67 | 0.62 | 0.70 |
+| | 1.5 | 0.34 | 0.03 | 0.88 | 0.77 | 0.67 | 0.70 |
+| | 2 ($s$ = 0.5 / 0.7) | 0.48 / 0.44 | 0.11 / 0.09 | 0.92 / 0.94 | 0.78 / 0.78 | 0.69 / 0.69 | 0.70 |
+| | 2.5 | 0.52 | 0.11 | 0.98 | 0.81 | 0.70 | 0.70 |
+| `v4_lowlr_hs` step 5000 / 6000 | 1 | 0.20 | 0.05 | 0.77 | 0.64 / 0.72 | 0.64 / 0.65 | 0.72 |
+| **average 3000 – 6000 of `v4_lowlr_hs`** | **1** | 0.23 | **0.02** | **0.88** | **0.75** | **0.66** | **0.73** |
+| | 1.5 | 0.33 | 0.09 | 0.95 | 0.88 | 0.70 | 0.73 |
+
+- **No copying, but the main was followed too weakly.** With 1528 sources and reference augmentation the pilot's copying (`near_copy_rate` 0.61) is gone. The first problem of the full run was the opposite: outputs resembled the main less than the targets do (`cos_main` 0.56–0.63 vs 0.68). In the sample images the main changed textures and details, while the composition came from the shared "fusion" output.
+- **Loss level vs. generation.** After step 20000 the validation loss is flat, `gap_s0.9` stays at about 0.0014 and only `gap_none` keeps growing; the loss-level metrics do not predict which checkpoint follows the main in the generated images.
+- **Oscillation with a constant learning rate**, removed by **weight averaging** (`average_lora.py`); averaging over the whole plateau (from 18000) is worse than over its second half, because it includes less trained checkpoints.
+- **Main guidance shows that the direction is learned, but too weak**: with $w$ = 2 the compositions of the sample folders follow their mains (e.g. "moon + pouf" instead of the TV for the moon main), $w$ = 1.5 closes the `cos_main` gap without more near copies, $w$ ≥ 2 copies more and gives oversaturated, blocky images. $s$ = 0.7 instead of 0.5 gives the same numbers (the guidance below $\sigma$ 0.7 adds nothing). Main guidance never raised `cos_target` (0.70 for every $w$).
+- **The low-lr / high-noise stage moves this into the model**: its average reaches at $w$ = 1 what the stage-1 average reached at $w$ = 1.5, with fewer near copies, and it is the first model with a higher `cos_target`. `gap_s0.9` rose from 0.0015 to 0.002–0.003 during this stage.
+- **Main concept type is not the cause.** Of the 1470 designated training samples 72 % have an object main (material 7 %, shape 7 %, pattern / color / scene / style the rest). Over 7 evaluations, object mains were not followed better than attribute mains (`target_acc` 0.61 vs 0.50–0.70; `cos_main` − `cos_target_input` −0.10 for object mains), so excluding attribute mains (`score_synth.py --no-attr-mains`) was not expected to help much.
+- **Inconsistent targets** (`check_main_target.py`): 8 % of the picks are closer to another input than to their main by both CLIP and DINOv2 (`clip_margin` < 0: 11 %), concentrated in attribute mains (material 26 %, style 20 %, pattern 18 %, shape 16 %; object 4 %); the worst ones are hallucinated carrier objects. They are not the cause of the weak following either: the model under-followed most on the *consistent* samples (`clip_margin` ≥ 0.08: `cos_main` 0.61 vs `cos_target_input` 0.70), while on the inconsistent ones it followed the main more than the target does.
+
+**`lift` gate** (after removing the 130 picks with both margins < 0, `data/synth_v2_clean`; 2236 mains in total):
+
+| `--lift-min` | Mains with a pick | Folders with ≥ 2 picked mains (train) | `clip_margin` < 0 | `dino_margin` < 0 |
+|---|---|---|---|---|
+| none (−2) | 1636 | 594 (533) | – | – |
+| −0.03 (default) | 1511 | 546 (490) | 4 % | 12 % |
+| **0** | 1338 | 465 (414) | 3 % | 11 % |
+| 0.01 | 1270 | 429 (380) | 3 % | 11 % |
+| 0.02 | 1192 | 393 (348) | 3 % | 11 % |
+
+- The default −0.03 accepts targets that resemble the main **less** than the plain reconstruction does (18 % of its picks have `lift` < 0; median `lift` of the picks 0.083).
+- A higher gate removes targets on which the designation had no effect, but **not** inconsistent targets (the margins do not change between 0 and 0.02), and it costs counterfactual folders (each +0.01 about 35 folders with ≥ 2 mains), more in folders with 3–4 mains. `lift` ≥ 0 is the chosen compromise (see *Next steps*).
+- `dino_margin` < 0 is frequent for color / scene / style mains (20–32 %), which do not carry the structure; for these types it is not a sign of an inconsistent target.
+
 ### Fixed-K baseline
 
 | Setting | Observation |
@@ -1388,14 +1531,18 @@ With weights, the projection could contradict what is visible (e.g. `high,low` t
 3. **Attribute mains of type color, scene and style** were often rejected by hand (4 of 8 kept) and cause the false accepts; material, pattern and shape mains were all kept. Use `--no-attr-mains` for a stricter designated pool, and check these mains in `_review/overview_*.jpeg`.
 4. **Unknown mains** (inputs whose own concept is "none of these") never get a pick, although 2 of 3 had a kept target by hand.
 5. **Cost.** 18 candidates per main (1024 px img2img) plus up to (1 + number of other inputs) VLM passes per candidate; `--seeds 1` halves the generation.
+6. **Label-based checks cannot see carrier objects.** The main checks compare the target with the *name* of the main concept ("mesh fabric"), not with the main *image* (a mouse decoded from that concept); a target that only took the texture passes. `check_main_target.py` finds the clear cases by CLIP / DINOv2 margins; a target with a positive margin that still lost the main object is not detected (see *Next steps*).
+7. **Default `--lift-min` −0.03** admits targets that resemble the main less than the reconstruction does; 0 is the planned default (see *Current findings*).
+8. **One target per main**: a single target cannot show the range of compositions that follow one main.
 
 ### Multi-reference fine-tuning (`train_multiref.py`)
 
-1. **Designation shown only on an overfitting subset** (see *Current findings*): with `tid` ($t = 3$) it is learned on one designated folder (3 of 4 mains); generalization is untested. `index` did not learn it, `slot` learned a first-position shortcut, `embed` learned it more slowly.
-2. **Copying the main input.** Kontext tends to copy one reference (the base model copies the same input under every condition); when a designated target is ambiguous, the model falls back to that copy. `runs/v2_auto` (200 sources, 12000 steps) copied the main input in 89 % of the validation outputs (near copy 61 %), more than its targets resemble the main input, although it picked the right input every time (`input_acc`, `target_acc` 1.00). Countermeasures: `--ref-aug-prob` (see *Reference augmentation*), a stricter copy gate and a capped structure term in `score_synth.py`, and checkpoints chosen by the validation copy rate (`eval_multiref.py`: `copy_rate`, `copy_overview.jpeg`).
-3. **Quality gap between the pools.** Unspecified targets are real images, designated targets are Kandinsky images; the model could associate "designated" with the Kandinsky look. Compare the image quality of both modes on validation folders.
-4. **`--init-lora`** needs the same rank and target layers; the paper's AI-Toolkit LoRA may not match (the number of unexpected keys is printed).
-5. **Sample images are slow** (28 denoising steps per condition, ≈ 25 s per logging interval in which they are made); use `--no-images-at-start` or a larger `--image-every` for long runs.
+1. **Designation on held-out data is learned, but abstract inputs stay weak** (see *Current findings*, full runs): the averaged low-lr model reaches `target_acc` 0.75 / `input_acc` 0.88 on the validation split; in abstract folders (textures, walls, paintings) one dominant input (e.g. a flower) still overrides most mains. Of the overfitting tests: `index` did not learn the designation, `slot` learned a first-position shortcut, `embed` learned it more slowly.
+2. **Constant learning rate → oscillation between checkpoints**; there is no learning-rate decay in `train_multiref.py` (only warmup), so use weight averaging (`average_lora.py`) and the image-level evaluation to pick a model.
+3. **Copying the main input.** Kontext tends to copy one reference (the base model copies the same input under every condition); when a designated target is ambiguous, the model falls back to that copy. `runs/v2_auto` (200 sources, 12000 steps) copied the main input in 89 % of the validation outputs (near copy 61 %), more than its targets resemble the main input, although it picked the right input every time (`input_acc`, `target_acc` 1.00). Countermeasures: `--ref-aug-prob` (see *Reference augmentation*), a stricter copy gate and a capped structure term in `score_synth.py`, and checkpoints chosen by the validation copy rate (`eval_multiref.py`: `copy_rate`, `copy_overview.jpeg`). With the full data and reference augmentation the copying is gone (`near_copy_rate` ≤ 0.05 for every checkpoint of `v4_full`); it comes back with main guidance $w$ ≥ 2 (1.5 for the low-lr model).
+4. **Quality gap between the pools.** Unspecified targets are real images, designated targets are Kandinsky images; the model could associate "designated" with the Kandinsky look. Compare the image quality of both modes on validation folders.
+5. **`--init-lora`** needs the same rank and target layers; the paper's AI-Toolkit LoRA may not match (the number of unexpected keys is printed).
+6. **Sample images are slow** (28 denoising steps per condition, ≈ 25 s per logging interval in which they are made); use `--no-images-at-start` or a larger `--image-every` for long runs.
 
 ---
 
@@ -1403,10 +1550,22 @@ With weights, the projection could contradict what is visible (e.g. `high,low` t
 
 ### Multi-reference fine-tuning
 
-1. **Check the automatic picks** of `score_synth.py` (`data/synth/_review/overview_*.jpeg`, in particular color / scene / style mains and folders with two inputs of one category; corrections in `overrides.csv`) before building `data/multiref_v2`.
-2. **Full training run** on the extended data (`data/multiref_v2`: more sources, more designated folders, `--val-frac` ≥ 0.15 so that validation has several designated folders) with `tid`, $t = 3$ and `--designated-sigma logit_normal`; enough designated updates (more steps or a larger designated share than the default schedule), judged by the validation `gap_s0.9` and `gap_acc`. `eval_multiref.py` on the final checkpoint: `bias_ratio` should stay well below 0.2.
-3. **Image-level evaluation**: copy rate, `input_acc` and `target_acc` are in `eval_multiref.py`; still missing: permutation invariance (same main, shuffled inputs), balance without a main (every input used) and collage detection.
-4. **Optional**: $t = 4$, or `tid` combined with $E_{main}$, if the high-noise gap stays weak in the full run.
+Current model: `runs/v4_lowlr_hs_avg/checkpoint-avg_003000-006000` (see *Training recipe*).
+
+1. **Improve the designated pool** (in progress, 2026-12-03), with the validation split of `data/multiref_v2` kept unchanged so that every result stays comparable (see *Training data*):
+   - exclude the inconsistent picks: `data/synth_v2_clean` with the 130 mains whose target is closer to another input by both CLIP and DINOv2 set to `none` in `overrides.csv`;
+   - **`--lift-min 0`** (target at least as close to the main as the reconstruction; −0.03 before): `data/selection_v2_clean_lift000/review`, 1338 mains, 465 folders with ≥ 2 mains (414 in train);
+   - drop the remaining picks with `clip_margin` < 0 (about 3 %) when building `data/multiref_v2_lift000`.
+2. **Train on the cleaned data** with step 3 of the recipe (lr 1e-4, `--designated-sigma-mean 1.5`, `--unspec-schedule 0.4`, 6000 steps), starting from the current model, then average 3000–6000 and evaluate with $w$ = 1 and $w$ = 1.25. Compare with the current model (only the data differs): `target_acc` and in particular `cos_target`, which should rise if the targets are more consistent. Optional ablation: the same with `--lift-min` −0.03 (`data/multiref_v2_clean`) to isolate the effect of the lift gate; 0.01 / 0.02 are not worth training (same consistency as 0, fewer counterfactual folders).
+3. **Next data round** (new synthesis / selection):
+   - a direct image check in `score_synth.py`: the VLM sees the main input and the target together ("do these two images show the same main object?"), for object mains, so targets that lost the main object are rejected whatever the concept label says;
+   - a `--margin-min` gate (CLIP and DINOv2 margin) in `score_synth.py`, so inconsistent picks are not made in the first place, and `--lift-min 0` as default;
+   - a carrier-object check in `score_sweep.py` (does the input show a distinct object or animal that is not in the source?) and, at the source, decoding of material / texture concepts with a negative embedding of animals / objects in `decompose.py`;
+   - two or three kept targets per main (the caches of `score_synth.py` already rank every cell), so one main is shown with several compositions;
+   - a fresh split with `build_dataset.py` (validation sources never seen by the earlier runs).
+4. **Training**: learning-rate decay (cosine or linear) in `train_multiref.py` instead of averaging afterwards; more designated weight for abstract folders, which stay the weakest.
+5. **Image-level evaluation**: copy rate, `input_acc`, `target_acc` and main guidance are in `eval_multiref.py`; still missing: permutation invariance (same main, shuffled inputs), balance without a main (every input used) and collage detection.
+6. **Optional**: $t = 4$, or `tid` combined with $E_{main}$, if the designation stays weak in abstract folders.
 
 ### Adaptive decomposition
 
