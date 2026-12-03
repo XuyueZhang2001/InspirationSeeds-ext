@@ -1,6 +1,8 @@
 """
 eval_multiref.py -- designation gap and first-position bias of a train_multiref.py checkpoint.
-Last modified: 2026-11-22 (copy rate on generated images, --copy-seeds, --copy-max; --overfit-folders honoured)
+Last modified: 2026-12-02 (--main-guidance, --main-guidance-min-sigma: designated images of the copy rate and
+               the rotation images with main guidance; default output <checkpoint>/eval_mg<w>_ms<s>)
+               2026-11-22 (copy rate on generated images, --copy-seeds, --copy-max; --overfit-folders honoured)
                2026-11-19 (role mode "tid")
 
 Question answered: when the model has learned to follow a designated main image, does it follow
@@ -58,6 +60,14 @@ Copy rate (--copy-seeds > 0, on generated images)
     together with a high input_acc means "designated = copied". Compare with --base-only: the
     base model copies one reference under every condition.
     -> copy.csv (one line per image), copy_overview.jpeg, generated images in copy/
+
+Main guidance (--main-guidance w, role modes tid / embed; as generate_multi.py)
+    Every DESIGNATED image (copy rate and the "main = input i" rows of the rotation images) is
+    generated with v = v_none + w * (v_main - v_none) at the steps with sigma >=
+    --main-guidance-min-sigma; the no-main images are unchanged. The "no main" pass uses the
+    cached base prompt. The loss metrics (gap, bias, prompt_effect) do not depend on w and are
+    the same as without guidance. Output defaults to <checkpoint>/eval_mg<w>_ms<min sigma>, so
+    the plain evaluation in <checkpoint>/eval is kept. Guided steps cost two forward passes.
 
 Rotation images (--image-folders > 0)
     For a few designated folders: inputs and targets, then for every seed one row
@@ -138,8 +148,23 @@ def parse_args():
                    help="Seeds per designated sample for the copy rate (0 = no copy rate)")
     p.add_argument("--copy-max", type=float, default=0.80,
                    help="near_copy threshold of cos(output, main input) (select_targets.py --copy-max)")
-    p.add_argument("--output-dir", type=Path, default=None, help="Default: <checkpoint>/eval")
+    p.add_argument("--main-guidance", type=float, default=1.0,
+                   help="Main guidance weight w of the designated images (1 = off; role tid / embed)")
+    p.add_argument("--main-guidance-min-sigma", type=float, default=0.0,
+                   help="Main guidance only at steps with sigma >= this value (0 = every step)")
+    p.add_argument("--output-dir", type=Path, default=None,
+                   help="Default: <checkpoint>/eval, or <checkpoint>/eval_mg<w>_ms<s> with main guidance")
     return p.parse_args()
+
+
+def guided(args) -> bool:
+    return args.main_guidance != 1.0
+
+
+def default_out_dir(args) -> Path:
+    if not guided(args):
+        return args.checkpoint / "eval"
+    return args.checkpoint / f"eval_mg{args.main_guidance:g}_ms{args.main_guidance_min_sigma:g}"
 
 
 def load_run_args(args):
@@ -299,6 +324,14 @@ def make_generator(pipe, role, store, run, args):
     and the rotation images share the designated images)."""
     memo = {}
     size = store.target_size
+    # main guidance: only for designated images; the "no main" pass uses the cached base prompt
+    guidance = {}
+    if guided(args):
+        base = store.prompt("base")
+        guidance = {"main_guidance": args.main_guidance,
+                    "main_guidance_min_sigma": args.main_guidance_min_sigma,
+                    "main_guidance_none_prompt": (base["prompt_embeds"].unsqueeze(0).to(DEVICE, DTYPE),
+                                                  base["pooled_prompt_embeds"].unsqueeze(0).to(DEVICE, DTYPE))}
 
     @torch.no_grad()
     def generate(inputs, order, main_pos, key, seed):
@@ -307,13 +340,14 @@ def make_generator(pipe, role, store, run, args):
             pipe.transformer.eval()
             refs = [store.ref(inputs[i]).unsqueeze(0).to(DEVICE, DTYPE) for i in order]
             pr = store.prompt(key)
+            extra = guidance if main_pos is not None else {}
             with torch.autocast("cuda", dtype=DTYPE):
                 out = pipe.generate_from_latents(
                     refs, main_pos, run.role, run.layout, role, height=size, width=size,
                     main_t=getattr(run, "main_t", MAIN_T), prompt_embeds=pr["prompt_embeds"].unsqueeze(0).to(DEVICE, DTYPE),
                     pooled_prompt_embeds=pr["pooled_prompt_embeds"].unsqueeze(0).to(DEVICE, DTYPE),
                     num_inference_steps=args.image_steps, guidance_scale=run.guidance_scale,
-                    generator=torch.Generator(device=DEVICE).manual_seed(seed))
+                    generator=torch.Generator(device=DEVICE).manual_seed(seed), **extra)
             memo[mk] = out.images[0]
         return memo[mk]
 
@@ -533,8 +567,13 @@ def copy_overview(entries, records, out_dir, tile=200):
 def main():
     args = parse_args()
     run = load_run_args(args)
-    out_dir = args.output_dir or args.checkpoint / "eval"
+    if guided(args) and run.role not in ("tid", "embed"):
+        raise ValueError(f"--main-guidance needs role mode tid or embed (run role: {run.role})")
+    out_dir = args.output_dir or default_out_dir(args)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if guided(args):
+        print(f"main guidance w = {args.main_guidance:g} at sigma >= {args.main_guidance_min_sigma:g} "
+              f"(designated images only) -> {out_dir}")
 
     sigmas = [float(x) for x in (args.sigmas or getattr(run, "gap_sigmas", None) or "0.9,0.75,0.5,0.25").split(",")
               if x.strip()]
@@ -627,6 +666,7 @@ def main():
     summary.update({
         "checkpoint": str(args.checkpoint), "base_only": args.base_only, "role": run.role, "layout": run.layout,
         "split": split, "samples": [r["id"] for r in picked], "sigmas": sigmas, "noises": n_noises,
+        "main_guidance": args.main_guidance, "main_guidance_min_sigma": args.main_guidance_min_sigma,
         "rotation_images": [str(p) for p in images],
     })
     with open(out_dir / "summary.json", "w") as f:

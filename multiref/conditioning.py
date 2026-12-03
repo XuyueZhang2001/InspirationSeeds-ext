@@ -46,6 +46,9 @@ Main guidance (inference only, role modes "tid" and "embed"; added 2026-11-20)
     and the prediction is v = v_none + w * (v_main - v_none), w = main_guidance (1 = off).
     The transformer's forward is wrapped for the duration of one pipeline call, so the
     stock denoising loop is unchanged. Guided steps cost two forward passes.
+    The base prompt of the "no main" pass is encoded with the pipeline's text encoders, or
+    given precomputed (main_guidance_none_prompt = (prompt_embeds, pooled_prompt_embeds)) for a
+    pipeline built without text encoders, e.g. eval_multiref.py with cached prompts (2026-12-02).
 """
 
 from __future__ import annotations
@@ -301,13 +304,15 @@ class MultiRefKontextPipeline(FluxKontextPipeline):
     def generate_from_latents(self, ref_latents, main_pos=None, role_mode: str = "embed", layout: str = "canvas",
                               role_embedding: MainRoleEmbedding | None = None, height: int = 1024, width: int = 1024,
                               main_t: float = MAIN_T, main_guidance: float = 1.0,
-                              main_guidance_min_sigma: float = 0.0, **kwargs):
+                              main_guidance_min_sigma: float = 0.0, main_guidance_none_prompt=None, **kwargs):
         """Generate from reference latents that are already in model order (e.g. cached latents).
 
         ref_latents: list of [1, 16, h, w] normalized VAE latents, in model order
         main_pos:    position of the main reference in that order, or None
         main_t:      t id of the main reference with role_mode "tid"
         main_guidance, main_guidance_min_sigma: see generate_multi (needs main_pos and role_mode tid / embed)
+        main_guidance_none_prompt: optional (prompt_embeds [1, L, D], pooled_prompt_embeds [1, D]) of the
+                     base prompt for the "no main" pass; None = encode it with the text encoders
         kwargs:      passed to the pipeline: prompt or prompt_embeds + pooled_prompt_embeds, steps, guidance, ...
                      (the prompt must match role_mode and main_pos, see multiref.prompts)
         """
@@ -323,7 +328,8 @@ class MultiRefKontextPipeline(FluxKontextPipeline):
                 raise ValueError("main guidance needs role mode 'tid' or 'embed'")
             restore = self._wrap_main_guidance(role_mode, spans, main_pos, role_embedding, main_guidance,
                                                main_guidance_min_sigma,
-                                               kwargs.get("max_sequence_length", 512))
+                                               kwargs.get("max_sequence_length", 512),
+                                               none_prompt=main_guidance_none_prompt)
         self._multiref = (tokens, ids)
         try:
             # max_area must match height * width: the pipeline rescales the output to max_area
@@ -336,19 +342,25 @@ class MultiRefKontextPipeline(FluxKontextPipeline):
                 role_embedding.clear()
 
     def _wrap_main_guidance(self, role_mode, spans, main_pos, role_embedding, weight, min_sigma,
-                            max_sequence_length):
+                            max_sequence_length, none_prompt=None):
         """Wrap transformer.forward with the main guidance; returns a function that undoes it.
 
         The stock loop calls the transformer with keyword arguments only (hidden_states, timestep =
         sigma, guidance, pooled_projections, encoder_hidden_states, txt_ids, img_ids, ...). The
         "no main" pass replaces the prompt by the base prompt, sets the t id of every reference
         token to 1 (img_ids: t = 0 for the generated image, 1 or main_t for the references) and
-        switches E_main off.
+        switches E_main off. none_prompt = (prompt_embeds, pooled_prompt_embeds) of the base prompt,
+        precomputed (pipelines without text encoders); None = encoded here.
         """
         device = self._execution_device
-        none_embeds, none_pooled, none_txt_ids = self.encode_prompt(
-            prompt=BASE, prompt_2=None, device=device, num_images_per_prompt=1,
-            max_sequence_length=max_sequence_length)
+        if none_prompt is not None:
+            none_embeds, none_pooled = (x.to(device) for x in none_prompt)
+            # FLUX text ids are all zero (one row per text token), as returned by encode_prompt
+            none_txt_ids = torch.zeros(none_embeds.shape[1], 3, device=device, dtype=none_embeds.dtype)
+        else:
+            none_embeds, none_pooled, none_txt_ids = self.encode_prompt(
+                prompt=BASE, prompt_2=None, device=device, num_images_per_prompt=1,
+                max_sequence_length=max_sequence_length)
         transformer = self.transformer
         had_instance_forward = "forward" in transformer.__dict__
         orig_forward = transformer.forward
