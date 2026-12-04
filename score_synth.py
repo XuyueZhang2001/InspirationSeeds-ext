@@ -1,7 +1,9 @@
 """
 score_synth.py -- automatic choice of ONE designated-subject target per main, and calibration
 against hand labels.
-Last modified: 2026-11-24 (--gpus: the measurements and VLM answers of the folders are computed in
+Last modified: 2026-12-03 (--margin-min / --dino-margin-min: not_dominant / not_dominant_dino gates, the target
+               must resemble its main more than every other input; off by default)
+               2026-11-24 (--gpus: the measurements and VLM answers of the folders are computed in
                parallel, one process per GPU, then one pass selects / reviews / exports from the caches;
                --shard, --cache-only; CLIP / DINOv2 loaded only when something is not cached)
                2026-11-24 (export in the full select_targets.py layout: _inputs.jpeg, _overview.jpeg,
@@ -21,7 +23,8 @@ prior (as in synthesize.py), DINO = DINOv2 (as in score_sweep.py), all cosine si
     cos_main   CLIP(T, input_k)
     dino_main  DINO(T, input_k)        structure / shape of the main (CLIP is mostly category)
     lift       cos_main - CLIP(input_k, recon)
-    margin     cos_main - max_{i != k} CLIP(T, input_i)
+    margin     cos_main - max_{i != k} CLIP(T, input_i)       (clip_margin of check_main_target.py)
+    dino_margin  dino_main - max_{i != k} DINO(T, input_i)
 VLM (Qwen3-VL as in score_sweep.py; cached in <synth dir>/target_vlm.json):
     concepts   the inventory of the source image (score_sweep.py _sources/<stem>.json if present)
     own        the main subject of every INPUT: the same multiple-choice question as score_sweep.py
@@ -45,6 +48,8 @@ of 41 mains at the cost of 3 false accepts.)
 Gates (a cell is a candidate only if it passes all)
     copy           cos_main > --copy-max or dino_main > --dino-copy-max    near copy of the main input
     no_effect      lift < --lift-min                                       designation had no effect
+    not_dominant   margin < --margin-min (off by default)                  T closer to another input (CLIP)
+    not_dominant_dino  dino_margin < --dino-margin-min (off by default)    T closer to another input (DINOv2)
     main_unknown   the main input itself has no own concept ("none of these")
     attr_main      attribute main with --no-attr-mains (not considered)
     main_not_top   object main: the own concept of input k is not the most likely main subject of T
@@ -52,7 +57,7 @@ Gates (a cell is a candidate only if it passes all)
     attr_weak      attribute main: p_main < --min-attr (presence of the main concept)
     no_fusion      max presence of the other inputs' concepts < --min-fusion (off by default)
     not_distinct   distinct < --distinct-min, see below
-The VLM is asked only about cells that pass copy / no_effect (all cells with --vlm-all or --labels),
+The VLM is asked only about cells that pass copy / no_effect / not_dominant(_dino) (all cells with --vlm-all or --labels),
 and never about attribute mains with --no-attr-mains.
 
 Score and pick
@@ -151,7 +156,7 @@ PRESENCE_VERSION = 1  # increase when a presence question below changes
 PRESENCE_OBJECT = 'Is there a "{name}" in this image?'
 PRESENCE_OTHER = 'Does this image show the {type} "{name}"?'
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
-METRICS = ("cos_main", "dino_main", "lift", "margin", "p_main", "fusion", "distinct", "score")
+METRICS = ("cos_main", "dino_main", "lift", "margin", "dino_margin", "p_main", "fusion", "distinct", "score")
 KINDS = ("object", "attribute", "unknown")
 GREEN, BLUE, RED, GRAY, BLACK = (0, 140, 0), (40, 90, 220), (200, 0, 0), (130, 130, 130), (0, 0, 0)
 EXPORT_MANIFEST = "_exported_synth.json"
@@ -195,6 +200,11 @@ def parse_args():
     p.add_argument("--copy-max", type=float, default=0.88, help="copy if cos_main > this")
     p.add_argument("--dino-copy-max", type=float, default=0.94, help="copy if dino_main > this")
     p.add_argument("--lift-min", type=float, default=-0.03, help="no_effect if lift < this")
+    p.add_argument("--margin-min", type=float, default=-2.0,
+                   help="not_dominant if the CLIP margin (cos to the main minus the best other input) < this; "
+                        "-2 = off, 0 = the target must be closer (CLIP) to its main than to every other input")
+    p.add_argument("--dino-margin-min", type=float, default=-2.0,
+                   help="not_dominant_dino if the DINOv2 margin < this (-2 = off)")
     p.add_argument("--min-main", type=float, default=0.0,
                    help="Object mains: main_weak if p_main < this (0 = off; main_not_top already applies)")
     p.add_argument("--min-fusion", type=float, default=0.0,
@@ -349,11 +359,16 @@ def cheap_fields(rec, args):
             c["cos_main"], c["dino_main"] = clip[k], dino[k]
             c["lift"] = clip[k] - rec["closeness"][k]
             c["margin"] = clip[k] - max(clip[i] for i in range(n) if i != k)
+            c["dino_margin"] = dino[k] - max(dino[i] for i in range(n) if i != k)
             c["cheap"] = []
             if clip[k] > args.copy_max or dino[k] > args.dino_copy_max:
                 c["cheap"].append("copy")
             if c["lift"] < args.lift_min:
                 c["cheap"].append("no_effect")
+            if c["margin"] < args.margin_min:
+                c["cheap"].append("not_dominant")
+            if c["dino_margin"] < args.dino_margin_min:
+                c["cheap"].append("not_dominant_dino")
 
 
 # --------------------------------------------------------------------------------------
@@ -750,7 +765,7 @@ def write_csv(path: Path, rows):
 
 
 def settings_dict(args) -> dict:
-    keys = ("copy_max", "dino_copy_max", "lift_min", "min_main", "min_fusion", "distinct_min", "attr_mains",
+    keys = ("copy_max", "dino_copy_max", "lift_min", "margin_min", "dino_margin_min", "min_main", "min_fusion", "distinct_min", "attr_mains",
             "min_attr", "w_struct", "w_fuse", "w_dist", "no_vlm", "vlm_model", "dino_model")
     return {k: getattr(args, k) for k in keys}
 
