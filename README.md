@@ -1,6 +1,6 @@
 # Inspiration Seeds: Multi-Input Decomposition (work in progress)
 
-This repository builds on [Inspiration Seeds](https://arxiv.org/abs/2602.08615) (Goldberg, Richardson, Vinker), which combines two input images into a new object using FLUX.1 Kontext with a LoRA trained on synthetic triplets. The triplets come from decomposing a source image into two concept clusters of CLIP-SAE features.
+This repository builds on [Inspiration Seeds](https://arxiv.org/abs/2602.08615) (Goldberg, Richardson, Vinker) [1], which combines two input images into a new object using FLUX.1 Kontext with a LoRA trained on synthetic triplets. The triplets come from decomposing a source image into two concept clusters of CLIP-SAE features.
 
 The long-term goal of this fork is to support **N input images with an optional designated main subject** (earlier plan: controllable per-image weight levels). The repository now covers data generation and a first fine-tuning pipeline:
 
@@ -11,7 +11,8 @@ The long-term goal of this fork is to support **N input images with an optional 
 5. building the training data: **`build_dataset.py`** and **`cache_features.py`**;
 6. fine-tuning FLUX.1 Kontext dev (new LoRA; the main image is marked by its position id) on 2–4 reference images with an optional main image: **`train_multiref.py`**; evaluation with **`eval_multiref.py`**, inference with **`generate_multi.py`**.
 
-Last README update: 2026-12-03, second update (settings of all training runs v1 – v5 in *Training runs*, v5 retrained from the base model with the full recipe; v5 data: `score_synth.py --margin-min`, `data/selection_v5_clean_lift000_clip0`).
+Last README update: 2026-12-04 (*References*: every paper and model the pipeline builds on, with the step that uses it; citation marks [n] in the method sections).
+Earlier: 2026-12-03, second update (settings of all training runs v1 – v5 in *Training runs*, v5 retrained from the base model with the full recipe; v5 data: `score_synth.py --margin-min`, `data/selection_v5_clean_lift000_clip0`).
 Earlier: 2026-12-03 (current training recipe: 30000 steps, weight averaging, low-lr / high-noise stage, see *Training recipe*; `average_lora.py`, `check_main_target.py`, main guidance in `eval_multiref.py`; results of the full runs in *Current findings*; dataset cleaning plan in *Next steps*).
 Earlier: 2026-11-24 (automatic target selection: `synthesize_sweep.py`, `score_synth.py`, attribute mains on by default).
 Earlier: 2026-11-24 (scripts renamed: `decompose_v7_2.py` → `decompose.py`, `synthesize_v2_1.py` → `synthesize.py`, the earlier k-means `decompose.py` → `decompose_kmeans.py`).
@@ -204,12 +205,12 @@ The guiding rule of v7.2 is: **every concept should appear in exactly one input.
 
 ### Method
 
-Notation: $e$ is the CLIP image embedding of the source (Kandinsky 2.2 prior image encoder, 1280-d), $a = \mathrm{SAE}_{enc}(e)$ (`gytdau/clip-sae-128`, 163,840 features), $d_j$ the $j$-th decoder column (decoder without bias), $u_j = d_j/\lVert d_j\rVert$.
+Notation: $e$ is the CLIP image embedding [11] of the source (Kandinsky 2.2 prior image encoder [9], 1280-d), $a = \mathrm{SAE}_{enc}(e)$ (`gytdau/clip-sae-128` [10], 163,840 features), $d_j$ the $j$-th decoder column (decoder without bias), $u_j = d_j/\lVert d_j\rVert$.
 
 1. **Features.** Keep the `--top-k` (64) most activated features for grouping. The other active features are used in step 6.
-2. **Grouping.** Distance between features $1 - u_j^\top u_k$. The threshold $\delta$ is the `--delta-quantile` (0.2) quantile of the pairwise distances, capped at `--delta-cap` (0.9). Groups are built bottom-up from single features (FINCH-style, ConceptExpress-style threshold): two groups merge if their centroid distance is $\le \delta$ and the mean pairwise distance inside the merged group stays $\le \delta$. A quantile is used instead of the maximum because SAE decoder directions are nearly orthogonal; a max-based threshold merges everything into one group.
+2. **Grouping.** Distance between features $1 - u_j^\top u_k$. The threshold $\delta$ is the `--delta-quantile` (0.2) quantile of the pairwise distances, capped at `--delta-cap` (0.9). Grouping features by their decoder directions follows the idea of SAE++ [4] that first-level SAE features form higher-level concepts. Groups are built bottom-up from single features (FINCH-style [3], ConceptExpress-style threshold [2]): two groups merge if their centroid distance is $\le \delta$ and the mean pairwise distance inside the merged group stays $\le \delta$. A quantile is used instead of the maximum because SAE decoder directions are nearly orthogonal; a max-based threshold merges everything into one group.
 3. **Roles.** Salience of a group $= \sum_{j} a_j \lVert d_j\rVert$ over the group divided by the same sum over the top-k features. A group is **main** if it has $\ge 2$ features and salience $\ge$ `--min-salience` (0.1); at most `--n-max` (4) main groups, by salience. All other groups are **minor**.
-4. **Cleaning.** In each main group, the `--clean-frac` fraction of features closest to another main group's centroid is removed (as in the original paper); these become **ambiguous** features.
+4. **Cleaning.** In each main group, the `--clean-frac` fraction of features closest to another main group's centroid is removed (as in the original paper [1]); these become **ambiguous** features.
 5. **Group contributions.** $D_k = W_{dec}\, a^{(k)}$ (no bias), also $D_{minor}$ and $D_{amb}$.
 6. **Coverage expansion.** Every active feature outside the top-k is assigned to the main group whose centroid direction is most similar, if the cosine is $\ge$ `--assign-threshold` (0.2). $D_i$ then includes the assigned features.
 7. **Merging.** Inputs are built as in step 8 with $\alpha_r = 1$; if two inputs have cosine $\ge$ `--merge-threshold` (0.85), their groups are merged (`--merge-mode absolute`), never below `--n-min` (2) main groups. Fewer than 2 main groups → the image is marked *not decomposable* (only `recon.jpeg` is generated).
@@ -218,10 +219,10 @@ Notation: $e$ is the CLIP image embedding of the source (Kandinsky 2.2 prior ima
    It contains the unassigned features, the SAE decoder bias ($\lVert \mathrm{dec}(0)\rVert \approx 26$; decoded alone it gives a brown furry animal) and the SAE reconstruction error. Input $i$ is
    $$e_i' = \alpha_r\, S + (1+\gamma)\, D_i, \qquad \text{rescaled to } \lVert e\rVert .$$
    With $\beta = \gamma = 1$ and $\alpha_r = 1$ this equals "remove all other groups and double the own group". $\alpha_r < 1$ makes the inputs more distinct, but $S$ is also the "base" that lets the decoder produce a coherent image, so too small values give artifacts. Because of the rescaling, $\alpha_r$ effectively sets the ratio between $S$ and $D_i$, not the overall strength.
-9. **Subject identification.** The prior's CLIP text encoder encodes "a photo of a {noun}" for a built-in list of ~300 common nouns (or `--noun-vocab`); the noun with the highest cosine to $e$ is the subject (`--subject-map` overrides it per image). Text is used only for this ranking and for the `cos_text` metric.
+9. **Subject identification.** The prior's CLIP text encoder encodes "a photo of a {noun}" for a built-in list of ~300 common nouns (or `--noun-vocab`); the noun with the highest cosine to $e$ is the subject (`--subject-map` overrides it per image); vocabulary-based retrieval of the object concept as in CusConcept [5]. Text is used only for this ranking and for the `cos_text` metric.
 10. **Image-space subject subspace.** For 40 templates (colors, materials, views, settings, styles), the Kandinsky prior predicts CLIP **image** embeddings for `template(noun)` and `template("object")`, `--prior-samples` (2) each, with the same noise for both (paired samples, `--prior-seed`):
     $$\Delta_k = \overline{\mathrm{prior}(\text{template}_k(\text{noun}))} - \overline{\mathrm{prior}(\text{template}_k(\text{object}))}$$
-    The differences cancel the template words, so what remains is the noun's identity. SVD of the unnormalized $\Delta_k$; the top `--subject-rank` (4) right singular vectors form $Q$, and $P_{obj} = QQ^\top$. Results are cached per noun in `--text-cache`.
+    The differences cancel the template words, so what remains is the noun's identity. SVD of the unnormalized $\Delta_k$; the top `--subject-rank` (4) right singular vectors form $Q$, and $P_{obj} = QQ^\top$ (concept subspace from template embeddings and SVD as in IP-Composer [6], which builds it from CLIP text embeddings; here from prior-predicted image embeddings). Results are cached per noun in `--text-cache`.
     *Why image space:* a subspace built from CLIP **text** embeddings (v7) barely overlaps with image embeddings because of the modality gap ($\lVert P e\rVert/\lVert e\rVert \approx 0.1$–$0.17$), so removing it did not remove the subject.
 11. **Subject keeper.** The subject strength of each input is $\text{proj\_ratio}_i = \lVert P_{obj} e_i'\rVert / \lVert e_i'\rVert$. The input with the largest value (the **keeper**) keeps its subject unchanged; every other input is weakened:
     $$e_j'' = e_j' - (1 - \alpha_{obj})\, P_{obj}\, e_j' \quad (j \ne \text{keeper}), \qquad \text{rescaled to } \lVert e\rVert .$$
@@ -407,13 +408,13 @@ One folder per image: `<output-dir>/{image stem}_topk{top-k}_s{seed}_c{clean-fra
 |---|---|
 | `decompose_original.py` | Paper: k-means into 2 clusters, cleaning, $e \pm \lambda(d_1 - d_0)$ |
 | `decompose_kmeans.py` (formerly `decompose.py`) | K clusters, one-vs-rest directions (fixed-K baseline) |
-| `decompose_groups.py` v1 | Adaptive grouping (FINCH + ConceptExpress threshold) |
+| `decompose_groups.py` v1 | Adaptive grouping (FINCH [3] + ConceptExpress threshold [2]) |
 | v2 | Quantile threshold capped at 0.9 (max-based threshold merged everything) |
 | v3 | Main/minor groups, cleaning, "remove other groups" inputs ($\beta$, $\gamma$), 50 steps / 768 px |
 | `decompose_v4.py` | Coverage expansion (`--assign-threshold`) |
 | `decompose_v5.py` | Input-based merging, `--debug-images` |
 | `decompose_v6.py` | Weakening of the whole shared part (`--alpha-r`) |
-| `decompose_v7.py` | Subject subspace from CLIP text deltas, separate subject input |
+| `decompose_v7.py` | Subject noun by retrieval (CusConcept [5]), subject subspace from CLIP text deltas (IP-Composer [6]), separate subject input |
 | `decompose_v7_1.py` | Subject subspace from prior-predicted image embeddings |
 | **`decompose.py`** (formerly `decompose_v7_2.py`) | Subject kept in one input (keeper), weakened in the others; separate subject input removed |
 
@@ -479,7 +480,7 @@ The defaults give 2 × 3 × 2 = 12 folders per source image in `$OUT/topk<K>_c<c
 
 ### Checks
 
-**Cheap checks (every folder)**, with the CLIP image encoder of the Kandinsky 2.2 prior and DINOv2 (`measure.json`):
+**Cheap checks (every folder)**, with the CLIP image encoder of the Kandinsky 2.2 prior [9, 11] and DINOv2 [12] (`measure.json`):
 
 | Label | Condition |
 |---|---|
@@ -487,7 +488,7 @@ The defaults give 2 × 3 × 2 = 12 folders per source image in `$OUT/topk<K>_c<c
 | `source_copy` | `rel_clip` > `--max-rel` |
 | `duplicate` | two inputs look the same: `pair_clip` ≥ `--dup-clip` or `pair_dino` ≥ `--dup-dino`; the input less related to the source is marked |
 
-**VLM checks** (Qwen3-VL-8B-Instruct, only on folders that pass the cheap checks):
+**VLM checks** (Qwen3-VL-8B-Instruct [13], only on folders that pass the cheap checks):
 
 1. **Source inventory** (once per source image, `_sources/<stem>.json`): the VLM lists at most `--max-concepts` visible concepts of the source, each ONE thing (`boy` and `kite`, never `boy flying a kite`), with a type (`object`, `material`, `color`, `shape`, `pattern`, `style`, `scene`). The SAE groups have no names, so this inventory is the vocabulary of the checks.
 2. **Main-choice table** (per folder, `main_choice.json`): one multiple-choice question per input, *"Which ONE of these is the main subject of this image? 0 = none of these, 1 = boy, 2 = kite, …"*. The probabilities of the answer digits are read from one forward pass (no text is generated), so every input gets a distribution over the concepts. A yes/no question ("is X shown?") is answered yes for anything visible and saturates. The digits limit the inventory to 9 concepts.
@@ -611,7 +612,7 @@ Input: decomposition folders written by `decompose.py` (2–4 inputs per folder)
 3. **Target embedding** for main input $k$ (one knob $t$, no per-image levels):
    $$e_T = (1 - t)\, e + t\, e_k, \qquad \text{rescaled to } \lVert e\rVert$$
    $t = 0$ is the source embedding, $t = 1$ is input $k$ itself. Moving toward $e_k$ amplifies group $k$ and attenuates the other groups.
-4. **Decoding with Kandinsky 2.2 img2img** at `--size` (1024 px, the size of the real source images that are the targets of unspecified samples): init image = `input_k.jpeg` (768 px, upsampled to 1024), condition = $e_T$. The strength $s$ is the diffusers img2img strength, i.e. the fraction of the noise schedule applied to the init image; **larger $s$ = further from the main input**. About 0.4 keeps outline, details and colors; 0.7 keeps the rough layout and proportions; 0.9 almost ignores the init image. The number of denoising steps actually run is `int(steps * s)`. The img2img pipeline reuses the decoder's unet, scheduler and movq, so no extra weights are loaded.
+4. **Decoding with Kandinsky 2.2 img2img** (SDEdit-style [8]: noise the main input to strength $s$, then denoise under $e_T$) at `--size` (1024 px, the size of the real source images that are the targets of unspecified samples): init image = `input_k.jpeg` (768 px, upsampled to 1024), condition = $e_T$. The strength $s$ is the diffusers img2img strength, i.e. the fraction of the noise schedule applied to the init image; **larger $s$ = further from the main input**. About 0.4 keeps outline, details and colors; 0.7 keeps the rough layout and proportions; 0.9 almost ignores the init image. The number of denoising steps actually run is `int(steps * s)`. The img2img pipeline reuses the decoder's unet, scheduler and movq, so no extra weights are loaded.
 5. **2 × 2 grid per main, chosen by class** (same seed for every cell):
 
    | Class | $t$ | $s$ | Reason |
@@ -1041,7 +1042,7 @@ python cache_features.py --manifest-dir data/multiref --target-size 1024
 
 ## Multi-reference fine-tuning (`train_multiref.py`)
 
-A new LoRA is trained on FLUX.1 Kontext dev (the paper's released LoRA is not used). The transformer and the diffusers pipeline are not modified; all multi-reference code is in `multiref/`.
+A new LoRA [15] is trained on FLUX.1 Kontext dev [14] (the paper's released LoRA is not used). The transformer and the diffusers pipeline are not modified; all multi-reference code is in `multiref/`.
 
 ### Model input
 
@@ -1059,24 +1060,24 @@ A new LoRA is trained on FLUX.1 Kontext dev (the paper's released LoRA is not us
   | `index` | shuffled | named in the prompt | "… Use image k as the main object …" |
 
   Without a main image, every mode uses the base prompt "Combine the elements in the reference images into a single object inspired by them." The generator only ever sees these fixed templates (`multiref/prompts.py`); free-form user text would be mapped to "main image k" or "none" beforehand. `tid` and `embed` share the same cached prompt.
-- **Why `tid` is the default.** Kontext already uses the $t$ axis of its 3-axis RoPE to tell the generated image ($t = 0$) from the context ($t = 1$). Moving the main reference to $t$ = `--main-t` rotates its queries and keys in the $t$ frequency band, so it changes the attention between the generated image and the main reference in every layer, without extra parameters (unlike `embed`, whose $E_{main}$ stayed too small to be used). The order of the references and their $(h, w)$ ids do not change, so, unlike `slot`, no position becomes "the main position", and a sample without a main image gives exactly the same input as before. The base model does not react to the marker (designation gap ≈ 0 at step 0, baseline images of `check_multiref.py`), so the LoRA has to learn its meaning. `tid` needs the `canvas` layout (`per_t` already uses $t$ for every reference). See *Current findings* for the overfitting tests of the four modes.
+- **Why `tid` is the default.** Kontext already uses the $t$ axis of its 3-axis RoPE [18] to tell the generated image ($t = 0$) from the context ($t = 1$). Moving the main reference to $t$ = `--main-t` rotates its queries and keys in the $t$ frequency band, so it changes the attention between the generated image and the main reference in every layer, without extra parameters (unlike `embed`, whose $E_{main}$ stayed too small to be used). The order of the references and their $(h, w)$ ids do not change, so, unlike `slot`, no position becomes "the main position", and a sample without a main image gives exactly the same input as before. The base model does not react to the marker (designation gap ≈ 0 at step 0, baseline images of `check_multiref.py`), so the LoRA has to learn its meaning. `tid` needs the `canvas` layout (`per_t` already uses $t$ for every reference). See *Current findings* for the overfitting tests of the four modes.
 - **Why $t = 3$ (default since 2026-11-22; $t = 2$ before).** $t$ is a continuous RoPE coordinate, not an index into an embedding table, so skipping $t = 2$ leaves nothing unused: attention only depends on the offset $\Delta t$ between tokens. The 16 dimensions of the $t$ band form 8 rotation pairs with frequencies $\theta_i = 10000^{-2i/16}$ (1, 0.32, 0.1, …). Relative to an ordinary reference ($t = 1$), the main reference is rotated by an extra $(t_{main} - 1)\,\theta_i$: 1 rad / 0.32 rad / 0.1 rad in the three highest pairs with $t = 2$, twice that with $t = 3$, so the marker perturbs the attention more and is easier to learn; the main reference is also 2 instead of 1 away from the other references. Both values are equally unseen in pre-training (Kontext only uses $t \in \{0, 1\}$). In the overfitting tests $t = 3$ gave a 2–3 times larger designation gap from step 2000 on, a high-$\sigma$ gap that kept growing instead of fading, and a "no main" output that is no longer one of the designated targets (*Current findings*). Larger values are not necessarily better: the highest pair has a period of $2\pi$, so beyond $\Delta t \approx 3$ it wraps around. Runs trained with another value must use the same `--main-t` at inference (`generate_multi.py` reads it from the run when `--main-t` is not given).
 - **Pipeline.** `MultiRefKontextPipeline` overrides only `prepare_latents`, so that the injected reference tokens and ids are used instead of one encoded `image`. The output size must be passed together with `max_area = height × width` (the pipeline rescales the output to `max_area` otherwise); `generate_multi` does this.
 
 ### Training step
 
-Batch 1, `--grad-accum` samples per optimizer step; as in the diffusers example `train_dreambooth_lora_flux_kontext.py` where possible.
+Batch 1, `--grad-accum` samples per optimizer step; as in the diffusers example `train_dreambooth_lora_flux_kontext.py` [21] where possible.
 
 1. **Pool**: unspecified with probability `--unspec-schedule(progress)`, else designated.
 2. **Sample**: unspecified → uniform over folders; designated → uniform over folders, then mains, then kept targets (every source counts the same, however many mains and targets it has).
 3. **Order** of the references shuffled (`slot`: main moved first); prompt template of the main position; cached latents and prompt embeddings.
 4. **Noise**: $\sigma$ from the scheduler's training table (`--weighting-scheme none` = uniform, or `logit_normal`), or for designated samples from `--designated-sigma` (below); $x_\sigma = (1-\sigma)\,x_0 + \sigma\,\varepsilon$, packed target tokens.
 5. **References** appended after the target tokens; the main reference gets $t$ = `--main-t` (`tid`) or $E_{main}$ (`embed`).
-6. **Loss**: MSE between the transformer output of the target tokens and $\varepsilon - x_0$ (timestep $\sigma$, guidance embedding `--guidance-scale` 3.5).
+6. **Loss** (flow matching / rectified flow [16, 17]): MSE between the transformer output of the target tokens and $\varepsilon - x_0$ (timestep $\sigma$, guidance embedding `--guidance-scale` 3.5).
 
 **Pool schedule** (default `0:1.0,0.3:1.0,0.4:0.65`): unspecified samples only for the first 30 % of the steps (learn to combine the references), linear transition until 40 %, then 65 % unspecified / 35 % designated. A single value (`0.3`) is a constant probability.
 
-**Noise level of designated samples.** Which input is the main image decides the composition, and the composition is decided at high noise; at low $\sigma$ the target is mostly visible in $x_\sigma$ and the main image hardly matters. `--designated-sigma logit_normal` therefore draws the $\sigma$ of designated samples directly as $\sigma = \mathrm{sigmoid}(\mathcal N(\mu, s))$ with `--designated-sigma-mean` $\mu$ = 1 and `--designated-sigma-std` $s$ = 1 (median $\sigma \approx 0.73$; $\mu > 0$ = more high-noise samples), clamped to the range of the sigma table. Unspecified samples keep `--weighting-scheme`; the loss weighting is unchanged. In the overfitting tests this learned the designation about twice as fast as the uniform density. Note that `--weighting-scheme logit_normal` indexes the *descending* sigma table, so there a positive `--logit-mean` favours **low** $\sigma$ (as in the diffusers example).
+**Noise level of designated samples.** Which input is the main image decides the composition, and the composition is decided at high noise; at low $\sigma$ the target is mostly visible in $x_\sigma$ and the main image hardly matters. `--designated-sigma logit_normal` (the logit-normal density of [17]) therefore draws the $\sigma$ of designated samples directly as $\sigma = \mathrm{sigmoid}(\mathcal N(\mu, s))$ with `--designated-sigma-mean` $\mu$ = 1 and `--designated-sigma-std` $s$ = 1 (median $\sigma \approx 0.73$; $\mu > 0$ = more high-noise samples), clamped to the range of the sigma table. Unspecified samples keep `--weighting-scheme`; the loss weighting is unchanged. In the overfitting tests this learned the designation about twice as fast as the uniform density. Note that `--weighting-scheme logit_normal` indexes the *descending* sigma table, so there a positive `--logit-mean` favours **low** $\sigma$ (as in the diffusers example).
 
 ### Defaults
 
@@ -1261,7 +1262,7 @@ python average_lora.py --checkpoints runs/<run>/checkpoint-0{22,24,26,28,30}000 
     --output runs/<run>_avg/checkpoint-avg_022000-030000 [--weights ...]
 ```
 
-Averages the LoRA tensors (`lora_A` and `lora_B` separately, in float32, saved in the original dtype with the adapter metadata) and the role embedding if present; copies `args.json` of the run to `<output>/../args.json`, so `eval_multiref.py --checkpoint <output>` and `train_multiref.py --init-lora <output>/lora` work as with any checkpoint. Only average checkpoints of **one** run (the factors of different runs are not aligned). The script reports on a few random modules `err` (error of averaging the factors instead of the products $BA$; small is fine), `spread` (how far the checkpoints are apart) and `shrink` (norm of the averaged update relative to a single one; much below 1 would weaken the LoRA). Write the output to a separate run folder so that scripts listing `checkpoint-XXXXXX` of the original run are not confused.
+Weight averaging in the spirit of stochastic weight averaging [20]. Averages the LoRA tensors (`lora_A` and `lora_B` separately, in float32, saved in the original dtype with the adapter metadata) and the role embedding if present; copies `args.json` of the run to `<output>/../args.json`, so `eval_multiref.py --checkpoint <output>` and `train_multiref.py --init-lora <output>/lora` work as with any checkpoint. Only average checkpoints of **one** run (the factors of different runs are not aligned). The script reports on a few random modules `err` (error of averaging the factors instead of the products $BA$; small is fine), `spread` (how far the checkpoints are apart) and `shrink` (norm of the averaged update relative to a single one; much below 1 would weaken the LoRA). Write the output to a separate run folder so that scripts listing `checkpoint-XXXXXX` of the original run are not confused.
 
 ### Overfitting test
 
@@ -1329,7 +1330,7 @@ The settings (role, layout, `--main-t`, LoRA, data, overfit subset, seed) are re
 
 `cos_main` (mean CLIP similarity of the output to its main input) should approach `cos_target_input` (similarity of the kept target to its main input), but not exceed it much: below it the designation is followed too weakly, clearly above it the main is copied. When `cos_target_input` is itself high, outputs that follow the target are also close to the input. `cos_target` (similarity of the output to its own target) measures how close the outputs get in absolute terms; main guidance raises `target_acc` without changing it, the training recipe raised it (0.70 → 0.73).
 
-**Main guidance** (`--main-guidance w`, `--main-guidance-min-sigma s`, role `tid` / `embed`): every designated image of the copy rate and of the rotation images is generated with $v = v_{none} + w\,(v_{main} - v_{none})$ at the steps with $\sigma \ge s$, as in `generate_multi.py`; the "no main" pass uses the cached base prompt. The loss metrics do not depend on $w$. The output goes to `<checkpoint>/eval_mg<w>_ms<s>/`, so the plain evaluation in `<checkpoint>/eval/` is kept; guided steps cost two forward passes (about 1.5–1.7× the time).
+**Main guidance** (`--main-guidance w`, `--main-guidance-min-sigma s`, role `tid` / `embed`): every designated image of the copy rate and of the rotation images is generated with $v = v_{none} + w\,(v_{main} - v_{none})$ (classifier-free guidance [19] with "no main" as the unconditional branch) at the steps with $\sigma \ge s$, as in `generate_multi.py`; the "no main" pass uses the cached base prompt. The loss metrics do not depend on $w$. The output goes to `<checkpoint>/eval_mg<w>_ms<s>/`, so the plain evaluation in `<checkpoint>/eval/` is kept; guided steps cost two forward passes (about 1.5–1.7× the time).
 
 ```bash
 python eval_multiref.py --checkpoint <ckpt> --split val --max-samples 32 \
@@ -1680,6 +1681,58 @@ Current model: `runs/v4_lowlr_hs_avg/checkpoint-avg_003000-006000` (see *Trainin
 6. **Test whether weights survive the round trip**: compare $\Delta e = e_{target}(c) - e$ with $\Delta\hat e = \hat e(c) - \hat e(\text{none})$ (cosine similarity); high values mean weight changes are visible after generation.
 7. **Reduce the round-trip error**: more Kandinsky inference steps (currently 18), a different guidance scale, or averaging over seeds; measure the relative residual of `none` targets for each setting.
 8. **Batch mode for Step 4**: sample level combinations per pattern (Step 6 of the plan), generate targets, keep samples that pass the rank check, and write training samples with their metadata.
+
+---
+
+## References
+
+Papers and models the pipeline builds on, with the step that uses each. **Read** = the PDF was uploaded and read during the design; **checked** = title, authors and venue checked online (2026-12-04); **unchecked** = bibliographic details written from memory, check before citing. No paper was used for the target synthesis itself (`synthesize_target.py`, `synthesize.py`): it was designed on top of the constructions of [1]; [8] and [9] name the methods it consists of.
+
+**Base**
+
+| # | Reference | Used for |
+|---|---|---|
+| [1] | K. Goldberg, E. Richardson, Y. Vinker. *Inspiration Seeds: Learning Non-Literal Visual Combinations for Generative Exploration*. arXiv:2602.08615, 2026. Code, model and data: MIT license | Starting point of the whole project: CLIP-SAE decomposition into two clusters, cleaning, $e \pm \lambda(d_1 - d_0)$ inputs (`decompose_original.py`), FLUX.1 Kontext + LoRA trained on synthetic triplets (`generate.py`, training data `fetch_samples.py`). The decomposition and the synthesis of this repository extend its constructions (read) |
+
+**Decomposition** (`decompose_groups.py` … `decompose.py`)
+
+| # | Reference | Used for |
+|---|---|---|
+| [2] | S. Hao, K. Han, Z. Lv, S. Zhao, K.-Y. K. Wong. *ConceptExpress: Harnessing Diffusion Models for Single-image Unsupervised Concept Extraction*. ECCV 2024 | Framework of the adaptive grouping: FINCH pre-clustering, threshold $\delta$ from the pre-clustering, constrained post-clustering, number of groups decided by the data with $N_{max}$ as a cap. Changed here: SAE decoder directions with cosine distance instead of attention maps with KL, quantile threshold capped at 0.9 (`--delta-mode max` keeps the original), anti-chaining check, no spatial constraint, no foreground filtering, no concept-token learning (read) |
+| [3] | M. S. Sarfraz, V. Sharma, R. Stiefelhagen. *Efficient Parameter-free Clustering Using First Neighbor Relations* (FINCH). CVPR 2019 | First-neighbor clustering: `finch_hierarchy` (recorded in `groups.json`) and the constrained merging `post_cluster` (unchecked) |
+| [4] | Y. Zhao, H. Wang, T. Ganu, A. Nambi, H. Wang. *SAE++: Cascaded Sparse Autoencoders Learn Multi-Level Visual Concepts in Multimodal LLMs*. arXiv:2606.16193, 2026 | Rationale of grouping SAE features by their **decoder directions** (a second-level SAE trained on the first-level decoder weights finds higher-level concepts); the `coherence` of a group (mean pairwise cosine of its decoder directions) follows its HMS metric. SAE++ itself (a trained second-level SAE, global groups) is not implemented: the groups here are computed per image on its top-k features (read, checked) |
+| [5] | Z. Xu, S. Hao, K. Han. *CusConcept: Customized Visual Concept Decomposition with Diffusion Models*. WACV 2025, arXiv:2410.00398 | Subject identification from v7 on: retrieval of the subject noun from a vocabulary with CLIP text embeddings (steps 9–10); its object / attribute axes were the background of the later object vs. attribute main kinds (`score_sweep.py`, `score_synth.py`) (read, checked) |
+| [6] | S. Dorfman, D. Cohen-Bar, R. Gal, D. Cohen-Or. *IP-Composer: Semantic Composition of Visual Concepts*. arXiv:2502.13951, 2025 | Concept subspace: embeddings of a concept under many templates, SVD, top-$r$ projection $P$. v7 used it as in the paper (CLIP text space); v7.1 / `decompose.py` build it from prior-predicted image embeddings because of the modality gap (read, checked) |
+| [7] | Y. Vinker, A. Voynov, D. Cohen-Or, A. Shamir. *Concept Decomposition for Visual Exploration and Inspiration* (Inspiration Tree). ACM TOG 42(6), SIGGRAPH Asia 2023 | Discussed, not used: optimization-based decomposition that [1] replaced by the feed-forward SAE decomposition (needs several images of one object, about an hour per concept, unstable). Position of this work: better feed-forward SAE decompositions with an adaptive number of groups (checked) |
+
+**Target synthesis and models used for generation**
+
+| # | Reference | Used for |
+|---|---|---|
+| [8] | C. Meng, Y. He, Y. Song, J. Song, J. Wu, J.-Y. Zhu, S. Ermon. *SDEdit: Guided Image Synthesis and Editing with Stochastic Differential Equations*. ICLR 2022 | The img2img step of `synthesize.py` / `synthesize_sweep.py`: start from the noised main input at strength $s$ and denoise under $e_T$ (diffusers `KandinskyV22Img2ImgPipeline`) (unchecked) |
+| [9] | A. Razzhigaev et al. *Kandinsky: an Improved Text-to-Image Synthesis with Image Prior and Latent Diffusion*. EMNLP 2023 (System Demonstrations), arXiv:2310.03502. Model `kandinsky-community/kandinsky-2-2-prior` / `-decoder` | Prior: CLIP image encoder of every measurement (decomposition, `score_sweep.py`, `score_synth.py`, `eval_multiref.py`) and prior-predicted image embeddings of the subject subspace; decoder: decoding of the inputs and, as img2img, of the targets (embedding interpolation $e_T = (1-t)e + t e_k$ in its image-embedding condition) (unchecked) |
+| [10] | `gytdau/clip-sae-128` (Hugging Face) | The CLIP sparse autoencoder (163,840 features), as in the code of [1]; no paper known |
+
+**Measurements and checks**
+
+| # | Reference | Used for |
+|---|---|---|
+| [11] | A. Radford et al. *Learning Transferable Visual Models From Natural Language Supervision* (CLIP). ICML 2021 | Image features and cosines everywhere (`rel_clip`, `cos_main`, `lift`, `margin`, copy rate, `target_acc`); text embeddings of the subject retrieval (unchecked) |
+| [12] | M. Oquab et al. *DINOv2: Learning Robust Visual Features without Supervision*. TMLR 2024, arXiv:2304.07193. Model `facebook/dinov2-base` | Structure similarity: duplicate check of `score_sweep.py`, `dino_main` / copy gate / `dino_margin` of `score_synth.py` and `check_main_target.py`, `probe_inputs.py` (unchecked) |
+| [13] | Qwen Team. Qwen3-VL. 2025. Model `Qwen/Qwen3-VL-8B-Instruct` | VLM of `score_sweep.py` (source inventory, main-choice table, same-kind test) and `score_synth.py` (main subject, presence) (unchecked) |
+
+**Fine-tuning and inference** (`train_multiref.py`, `average_lora.py`, `eval_multiref.py`, `generate_multi.py`)
+
+| # | Reference | Used for |
+|---|---|---|
+| [14] | Black Forest Labs. *FLUX.1 Kontext: Flow Matching for In-Context Image Generation and Editing in Latent Space*. arXiv:2506.15742, 2025. Model `black-forest-labs/FLUX.1-Kontext-dev` | Base model; reference tokens appended to the image sequence, position ids with $t = 1$ for the context (unchecked) |
+| [15] | E. J. Hu et al. *LoRA: Low-Rank Adaptation of Large Language Models*. ICLR 2022 | The trained adapter (rank 32, `peft`) (unchecked) |
+| [16] | Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, M. Le. *Flow Matching for Generative Modeling*. ICLR 2023 | Training objective (velocity $\varepsilon - x_0$) (unchecked) |
+| [17] | P. Esser et al. *Scaling Rectified Flow Transformers for High-Resolution Image Synthesis* (Stable Diffusion 3). ICML 2024 | Rectified-flow noising $x_\sigma = (1-\sigma)x_0 + \sigma\varepsilon$ and the logit-normal $\sigma$ density, used for `--designated-sigma logit_normal` (unchecked) |
+| [18] | J. Su et al. *RoFormer: Enhanced Transformer with Rotary Position Embedding*. Neurocomputing 2024, arXiv:2104.09864 | Rotary position embedding; the `tid` marker moves the main reference on the $t$ axis of Kontext's 3-axis RoPE (unchecked) |
+| [19] | J. Ho, T. Salimans. *Classifier-Free Diffusion Guidance*. NeurIPS 2021 Workshop on Deep Generative Models, arXiv:2207.12598 | Main guidance $v = v_{none} + w(v_{main} - v_{none})$ (`generate_multi.py`, `eval_multiref.py`) (unchecked) |
+| [20] | P. Izmailov, D. Podoprikhin, T. Garipov, D. Vetrov, A. G. Wilson. *Averaging Weights Leads to Wider Optima and Better Generalization* (SWA). UAI 2018 | Averaging checkpoints of a constant-learning-rate run (`average_lora.py`, *Training recipe*) (unchecked) |
+| [21] | Hugging Face diffusers, example `train_dreambooth_lora_flux_kontext.py` | Structure of the training step (noise, packing, loss weighting) (unchecked) |
 
 ---
 
