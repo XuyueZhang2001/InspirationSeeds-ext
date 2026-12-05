@@ -11,7 +11,8 @@ The long-term goal of this fork is to support **N input images with an optional 
 5. building the training data: **`build_dataset.py`** and **`cache_features.py`**;
 6. fine-tuning FLUX.1 Kontext dev (new LoRA; the main image is marked by its position id) on 2–4 reference images with an optional main image: **`train_multiref.py`**; evaluation with **`eval_multiref.py`**, inference with **`generate_multi.py`**.
 
-Last README update: 2026-12-04 (*References*: every paper and model the pipeline builds on, with the step that uses it; citation marks [n] in the method sections).
+Last README update: 2026-12-05 (*Training recipe* rewritten as the current, tentative method used for v4 and v5, with the clean validation set; v5 stage-1 results in *Current findings*; dataset sizes of v5).
+Earlier: 2026-12-04 (*References*: every paper and model the pipeline builds on, with the step that uses it; citation marks [n] in the method sections).
 Earlier: 2026-12-03, second update (settings of all training runs v1 – v5 in *Training runs*, v5 retrained from the base model with the full recipe; v5 data: `score_synth.py --margin-min`, `data/selection_v5_clean_lift000_clip0`).
 Earlier: 2026-12-03 (current training recipe: 30000 steps, weight averaging, low-lr / high-noise stage, see *Training recipe*; `average_lora.py`, `check_main_target.py`, main guidance in `eval_multiref.py`; results of the full runs in *Current findings*; dataset cleaning plan in *Next steps*).
 Earlier: 2026-11-24 (automatic target selection: `synthesize_sweep.py`, `score_synth.py`, attribute mains on by default).
@@ -52,6 +53,7 @@ Earlier: 2026-11-23 (sweep and automatic scoring: `run_sweep.sh`, `score_sweep.p
 | `probe_inputs.py` | Checks whether the released model uses both inputs (swap / duplicate / blank conditions, DINOv2 and CLIP metrics) |
 | `summarize_none.py` | Prints a table of the unweighted (`none`) target measurements across folders |
 | `check_sae.py` | Small diagnostic that prints the SAE structure and decoder bias |
+| `COMMANDS.md` | Frequently used commands of the whole pipeline in the shared environment (source images, decomposition, synthesis, selection, dataset, training, evaluation), including the small helper scripts (dataset with the kept validation split, clean validation set, cache check, summaries) |
 | `assets/` | Example inputs from the original repository |
 | `docs/` | Paper PDF and teaser |
 
@@ -1004,6 +1006,7 @@ Every run rewrites `<synth-root>/_review/`; copy `cells.csv`, `picks.csv`, `summ
   ```
 
   Train with `--data-dir data/multiref_v2_lift000 --cache-dir data/multiref_v2/cache`. The latents are keyed by path, so several datasets can share one cache.
+- **Clean validation set** (`data/multiref_v5_valclean`, for evaluation only). The kept validation split still has the designated targets of the old selection, some of which the new gates reject (e.g. a main whose every candidate fails `not_dominant` in the new selection still has its old target in validation). The clean set keeps every unspecified validation sample and the designated ones whose target is the pick of the new selection: 159 unspecified / 128 designated samples (69 sources, 45 with ≥ 2 mains) instead of 159 / 171. Validation loss, gap and sample images during training still use the full kept split; `eval_multiref.py --data-dir data/multiref_v5_valclean --output-dir <ckpt>/eval_valclean` evaluates on the clean set without changing the run's dataset. The script is in `COMMANDS.md`.
 
 Output (`--output-dir`, default `data/multiref`): `train.jsonl`, `val.jsonl` (one sample per line: `id`, `stem`, `pool`, `folder`, `n_inputs`, `inputs`, `main` (0-based or null), `targets`, `cells`) and `stats.json` (counts per split, pool and number of inputs; review folders whose inputs differ from `--decomp-root`).
 
@@ -1130,32 +1133,54 @@ python cache_features.py --manifest-dir data/multiref --ref-augs 4 --aug-preview
 python train_multiref.py --data-dir data/multiref --output-dir runs/v3_aug --ref-aug-prob 0.5 ...
 ```
 
-### Training recipe (current best, 2026-12-03)
+### Training recipe (current, tentative; used for v4 and v5)
 
-Data `data/multiref_v2` (1528 sources; train 1432 unspecified / 1470 designated samples, validation 159 / 171), 4 GPUs × `--grad-accum 1` = 4 samples per step, `tid` with $t = 3$, reference augmentation. Four steps:
+Two stages with weight averaging after each:
+
+1. **30000 steps** from the base model at a constant `--lr 3e-4` (pools 50 : 50, designated $\sigma$ mean 1.0);
+2. **average 22000 – 30000** (the plateau of step 1);
+3. **6000 more steps** from that average with a smaller learning rate (`--lr 1e-4`) and higher noise for designated samples (`--designated-sigma-mean 1.5`, 60 % designated samples);
+4. **average 3000 – 6000** = the model to use.
+
+The averaging windows are the ones of v4; before averaging, evaluate the single checkpoints of the window on the clean validation set (below) and move the window if the plateau starts later. Both stages use 4 GPUs × `--grad-accum 1` = 4 samples per step, `tid` with $t = 3$ and reference augmentation (`--ref-aug-prob 0.5`, cache with `--ref-augs 4`). Run settings of v4 and v5 in *Training runs*.
+
+Current data: `data/multiref_v5` (train 1432 unspecified / 1179 designated samples, validation = that of `data/multiref_v2`, 159 / 171) with the cache of `data/multiref_v2`; v4 used `data/multiref_v2` (train 1432 / 1470). Commands for v5 (for v4: `--data-dir data/multiref_v2`, no `--cache-dir`, run names `v4_*`):
 
 ```bash
-# 1. long run, constant learning rate (key settings; the exact ones are in runs/v4_full/args.json)
-python train_multiref.py --gpus 0,1,2,4 --data-dir data/multiref_v2 --output-dir runs/v4_full \
+DATA="--data-dir data/multiref_v5 --cache-dir data/multiref_v2/cache"
+
+# 1. long run, constant learning rate
+python train_multiref.py --gpus 0,1,2,3 $DATA --output-dir runs/v5_full \
     --ref-aug-prob 0.5 --max-steps 30000 --grad-accum 1 --lr 3e-4 --warmup-steps 200 \
     --unspec-schedule 0.5 --designated-sigma logit_normal --designated-sigma-mean 1.0 \
     --val-every 500 --save-every 2000
 
 # 2. average the checkpoints of the plateau (22000-30000)
-python average_lora.py --checkpoints runs/v4_full/checkpoint-0{22,24,26,28,30}000 \
-    --output runs/v4_full_avg/checkpoint-avg_022000-030000
+python average_lora.py --checkpoints runs/v5_full/checkpoint-0{22,24,26,28,30}000 \
+    --output runs/v5_full_avg/checkpoint-avg_022000-030000
 
 # 3. low learning rate, higher noise for designated samples, from the average
-python train_multiref.py --gpus 0,1,2,4 --data-dir data/multiref_v2 --output-dir runs/v4_lowlr_hs \
-    --init-lora runs/v4_full_avg/checkpoint-avg_022000-030000/lora \
+python train_multiref.py --gpus 0,1,2,3 $DATA --output-dir runs/v5_lowlr_hs \
+    --init-lora runs/v5_full_avg/checkpoint-avg_022000-030000/lora \
     --ref-aug-prob 0.5 --max-steps 6000 --grad-accum 1 --lr 1e-4 --warmup-steps 100 \
     --unspec-schedule 0.4 --designated-sigma logit_normal --designated-sigma-mean 1.5 \
     --val-every 500 --image-every 1000 --save-every 1000
 
 # 4. average again (3000-6000) = the model to use
-python average_lora.py --checkpoints runs/v4_lowlr_hs/checkpoint-00{3,4,5,6}000 \
-    --output runs/v4_lowlr_hs_avg/checkpoint-avg_003000-006000
+python average_lora.py --checkpoints runs/v5_lowlr_hs/checkpoint-00{3,4,5,6}000 \
+    --output runs/v5_lowlr_hs_avg/checkpoint-avg_003000-006000
 ```
+
+**Evaluation after steps 1 and 3** (clean validation set, see *Training data*; one GPU per checkpoint, about 1.5–2 h each):
+
+```bash
+EVAL="--split val --max-samples 32 --data-dir data/multiref_v5_valclean --cache-dir data/multiref_v2/cache"
+for c in runs/v5_full/checkpoint-0{22,24,26,28,30}000 runs/v5_full_avg/checkpoint-avg_022000-030000; do
+    python eval_multiref.py --checkpoint $c $EVAL --output-dir $c/eval_valclean   # in parallel on free GPUs
+done
+```
+
+The averaged model is used as the start of step 3 (and as the final model after step 4) rather than the best single checkpoint: the single checkpoints oscillate, and picking one by the validation results makes that result optimistic. Compare stage by stage with v4 (`v4_full_avg`, `v4_lowlr_hs_avg`), evaluated on the same set.
 
 Why each step (details and numbers in *Current findings*):
 
@@ -1163,6 +1188,7 @@ Why each step (details and numbers in *Current findings*):
 - **Step 2** removes most of this oscillation: the average of 22000–30000 is better than every single checkpoint except a lucky one and needs no checkpoint selection.
 - **Step 3** strengthens the designation where it is decided. At high $\sigma$ the model decides the composition, which is what the designation should change; `--designated-sigma-mean 1.5` (median $\sigma$ 0.82, 55 % of the designated samples above 0.8, instead of 35 %) concentrates the designated updates there, `--unspec-schedule 0.4` gives 60 % designated samples, `--lr 1e-4` keeps the step size small around the averaged weights.
 - **Step 4**: single checkpoints of step 3 still oscillate (`input_acc` 0.77 vs 0.88 for the average).
+- **v5 confirmed steps 1–2** with the same windows: the plateau starts at about step 18000–20000 again, single checkpoints of 22000–30000 oscillate (step 28000: `input_acc` 0.61), and the average has the highest `cos_main` / `cos_target` of all v5 stage-1 checkpoints (*Current findings*).
 
 **Checkpoint selection.** Use averaged weights and the image-level validation metrics of `eval_multiref.py` (`target_acc`, `input_acc`, `cos_main` against `cos_target_input`, `near_copy_rate`, `cos_target`), not the loss-level gap and not the sample images of three folders: the checkpoint with the largest `gap_s0.9` of step 3 (5000) had the lowest `target_acc` (0.64), and checkpoints that look collapsed in the sample images can be average on the validation set.
 
@@ -1178,9 +1204,9 @@ Settings of every training run so far, from the runs' `args.json` and `log.jsonl
 |---|---|---|---|---|---|
 | `data/multiref` | the ~200 initial sources, 114 with a usable decomposition (47 with designated samples) | 105 / 89 | 12 / 9 | `data/selection/review`: `score_synth.py` with the defaults of 2026-11-24 (attribute mains, `--lift-min` −0.03) | v1 – v3 |
 | `data/multiref_v2` | 1528 (`sweep_v4` decomposition, `data/no_main_v2`) | 1432 / 1470 | 159 / 171 | `data/selection_v2/review` (`data/synth_v2`, `--copy-max 0.82 --dino-copy-max 0.9`, `--lift-min` −0.03) | v4 |
-| `data/multiref_v5` | the sources of `multiref_v2` | see its `stats.json` | `val.jsonl` of `multiref_v2` (unchanged) | `data/selection_v5_clean_lift000_clip0/review`: `data/synth_v2_clean` (130 inconsistent mains removed), `--lift-min 0 --margin-min 0` | v5 |
+| `data/multiref_v5` | the sources of `multiref_v2`; designated: 627 train sources (409 with ≥ 2 mains) | 1432 / 1179 | `val.jsonl` of `multiref_v2` (unchanged); clean set 159 / 128 | `data/selection_v5_clean_lift000_clip0/review`: `data/synth_v2_clean` (130 inconsistent mains removed), `--lift-min 0 --margin-min 0` | v5 |
 
-`multiref_v5` shares the cache `data/multiref_v2/cache` (the latents are keyed by path, only the new target paths are encoded).
+`multiref_v5` shares the cache `data/multiref_v2/cache` (the latents are keyed by path, only the new target paths are encoded). Train + clean validation together: v5 1591 unspecified / 1307 designated samples (696 sources with designated samples, 454 with ≥ 2 mains), v4 1591 / 1641 (761, 605).
 
 **Runs** (samples per optimizer step = GPUs × `--grad-accum`; 4 references and a 1024 px target take about 3.7 s per step on 4 A100s with `--grad-accum 1`)
 
@@ -1193,9 +1219,9 @@ Settings of every training run so far, from the runs' `args.json` and `log.jsonl
 | ↳ `runs/v4_full_avg/checkpoint-avg_022000-030000` | average of 22000 – 30000 (`average_lora.py`) | | | | | | | | |
 | v4 stage 2 `runs/v4_lowlr_hs` | `v4_full_avg` | `multiref_v2` | 4 × 1 | 6000 | 1e-4 / 100 | 0.4 | `logit_normal` (**1.5**) | 0.5 | 500 / 1000 |
 | ↳ `runs/v4_lowlr_hs_avg/checkpoint-avg_003000-006000` (**current model**) | average of 3000 – 6000 | | | | | | | | |
-| v5 stage 1 `runs/v5_full` (planned) | base model | `multiref_v5` | 4 × 1 | 30000 | 3e-4 / 200 | 0.5 | `logit_normal` (1.0) | 0.5 | 500 / 2000 |
+| v5 stage 1 `runs/v5_full` | base model | `multiref_v5` | 4 × 1 | 30000 | 3e-4 / 200 | 0.5 | `logit_normal` (1.0) | 0.5 | 500 / 2000 |
 | ↳ `runs/v5_full_avg/checkpoint-avg_022000-030000` | average of 22000 – 30000 | | | | | | | | |
-| v5 stage 2 `runs/v5_lowlr_hs` (planned) | `v5_full_avg` | `multiref_v5` | 4 × 1 | 6000 | 1e-4 / 100 | 0.4 | `logit_normal` (1.5) | 0.5 | 500 / 1000 |
+| v5 stage 2 `runs/v5_lowlr_hs` (running, 2026-12-05) | `v5_full_avg` | `multiref_v5` | 4 × 1 | 6000 | 1e-4 / 100 | 0.4 | `logit_normal` (1.5) | 0.5 | 500 / 1000 |
 | ↳ `runs/v5_lowlr_hs_avg/checkpoint-avg_003000-006000` | average of 3000 – 6000 | | | | | | | | |
 
 What each run changed and what it showed (validation numbers from `log.jsonl` and `eval_multiref.py`):
@@ -1204,7 +1230,7 @@ What each run changed and what it showed (validation numbers from `log.jsonl` an
 - **v2**: learning rate 3e-4 (as in the overfitting tests), designated samples from the start (constant 50 : 50), 4 GPUs. **Learned to pick the main, but by copying it**: `input_acc` and `target_acc` 1.00 at step 12000, but 89 % of the outputs closer to the main input than to the target (`near_copy_rate` 0.61). `val_loss_designated` was lowest at step 2000 (0.371) and rose to 0.428 at 12000: the 89 designated samples were memorized (about 90 views per main before the copying started).
 - **v3**: v2 + reference augmentation against the pixel copy (see *Reference augmentation*). The designated validation loss rose later and less (0.371 at step 2750, 0.382 at 10000), but 89 designated samples remained too few; next step: more data.
 - **v4**: the same settings on 1528 sources (about 13 times as many designated samples), 30000 steps, then the low-lr / high-noise stage and weight averaging (*Training recipe*). No copying (`near_copy_rate` ≤ 0.05); the main is followed, but more weakly than the targets do, and single checkpoints oscillate. The averaged stage-2 model is the current model (`target_acc` 0.75, `input_acc` 0.88, `cos_target` 0.73; *Current findings*).
-- **v5**: trained again from the base model with the whole recipe of v4 (stage 1, average, stage 2, average; same settings and steps), so only the designated pool differs: lift ≥ 0 (target at least as close to the main as the plain reconstruction) and CLIP margin ≥ 0 (target closer to its main than to every other input), on top of the 130 mains removed in `data/synth_v2_clean`. Same validation split as v4, so the results are directly comparable, stage by stage (`v5_full_avg` against `v4_full_avg`, `v5_lowlr_hs_avg` against `v4_lowlr_hs_avg`). Expected: higher `cos_target` and `target_acc` if consistent targets help. The pool is smaller (about 1300 mains with a pick instead of more than 1500 in v4, fewer counterfactual folders), so each main is seen somewhat more often in 30000 steps; watch the designated validation loss for the rise seen in v2.
+- **v5**: trained again from the base model with the whole recipe of v4 (stage 1, average, stage 2, average; same settings and steps), so only the designated pool differs: lift ≥ 0 (target at least as close to the main as the plain reconstruction) and CLIP margin ≥ 0 (target closer to its main than to every other input), on top of the 130 mains removed in `data/synth_v2_clean`. Same validation split as v4, so the results are directly comparable, stage by stage (`v5_full_avg` against `v4_full_avg`, `v5_lowlr_hs_avg` against `v4_lowlr_hs_avg`). Expected: higher `cos_target` and `target_acc` if consistent targets help. The pool is smaller (about 1300 mains with a pick instead of more than 1500 in v4, fewer counterfactual folders), so each main is seen somewhat more often in 30000 steps; watch the designated validation loss for the rise seen in v2. **Stage 1 (2026-12-05)**: no such rise (designated validation loss 0.3463 at step 30000, v4 0.3465), loss-level curves as in v4; on the clean validation set the stage-1 average is slightly better than v4's in every metric (*Current findings*), and it is the start of stage 2.
 
 v5 commands (from the repository root; `--copy-max` / `--dino-copy-max` as for `data/selection_v2`):
 
@@ -1549,6 +1575,26 @@ Validation split, `eval_multiref.py --max-samples 32` (accuracies ± about 0.08)
 - A higher gate removes targets on which the designation had no effect, but **not** inconsistent targets (the margins do not change between 0 and 0.02), and it costs counterfactual folders (each +0.01 about 35 folders with ≥ 2 mains), more in folders with 3–4 mains. `lift` ≥ 0 is the chosen compromise (see *Next steps*).
 - `dino_margin` < 0 is frequent for color / scene / style mains (20–32 %), which do not carry the structure; for these types it is not a sign of an inconsistent target.
 
+### v5 stage 1 (`data/multiref_v5`, 2026-12-05)
+
+Clean validation set (`data/multiref_v5_valclean`), `--max-samples 32` (accuracies ± about 0.08), $w$ = 1; `cos_target_input` = 0.683; `near_copy_rate` 0.00 for every v5 row:
+
+| Model | copy | `input_acc` | `target_acc` | `cos_main` | `cos_target` |
+|---|---|---|---|---|---|
+| `v5_full` step 22000 | 0.11 | 0.83 | 0.78 | 0.610 | 0.698 |
+| step 24000 | 0.17 | 0.86 | 0.80 | 0.595 | 0.663 |
+| step 26000 | 0.19 | 0.84 | 0.70 | 0.600 | 0.680 |
+| step 28000 | 0.03 | 0.61 | 0.64 | 0.540 | 0.655 |
+| step 30000 | 0.17 | 0.77 | 0.75 | 0.592 | 0.658 |
+| **average 22000 – 30000** | 0.13 | 0.77 | 0.73 | **0.618** | **0.708** |
+| `v4_full_avg` 22000 – 30000 (same set) | 0.13 | 0.73 | 0.72 | 0.602 | 0.697 |
+| `v4_lowlr_hs_avg` 3000 – 6000 (current model) | 0.14 | 0.88 | 0.80 | 0.640 | 0.730 |
+
+- **Same training dynamics as v4**: validation loss and gap curves nearly identical (same validation split), plateau from about step 18000–20000, no rise of the designated validation loss although each main is drawn more often; `gap_none` slightly larger than in v4 (0.0110 vs 0.0099 for steps 24000–30000).
+- **Single checkpoints still oscillate**: step 28000 collapses (`input_acc` 0.61, `cos_main` 0.54: every main gives a similar image); steps 22000 / 24000 have the best accuracies but different `cos_target` (0.698 / 0.663).
+- **The average** has the highest `cos_main` and `cos_target` of the v5 stage-1 models and is slightly better than the v4 stage-1 average in all four metrics (+0.03 / +0.015 / +0.016 / +0.011). Each difference is within the noise, but they point the same way.
+- **Sample images (step 30000)**: in the object folder TV / pouf / moon every main gives its own composition, the moon main included (v4 needed $w$ = 2 for it); abstract folders (flower + walls) still give the same flower for every main.
+
 ### Fixed-K baseline
 
 | Setting | Observation |
@@ -1647,7 +1693,7 @@ Current model: `runs/v4_lowlr_hs_avg/checkpoint-avg_003000-006000` (see *Trainin
 1. **Improve the designated pool** (in progress, 2026-12-03; v5 in *Training runs*), with the validation split of `data/multiref_v2` kept unchanged so that every result stays comparable (see *Training data*):
    - exclude the inconsistent picks: `data/synth_v2_clean` with the 130 mains whose target is closer to another input by both CLIP and DINOv2 set to `none` in `overrides.csv`;
    - **`--lift-min 0`** (target at least as close to the main as the reconstruction; −0.03 before) and **`--margin-min 0`** (target closer to its main than to every other input by CLIP; the remaining ≈ 3 % with `clip_margin` < 0) in `score_synth.py`, so a main whose best cell fails gets its next passing cell instead of being dropped: `data/selection_v5_clean_lift000_clip0/review` → `data/multiref_v5`.
-2. **Train v5 from the base model with the whole recipe** (30000 steps at lr 3e-4, average 22000–30000, 6000 steps at lr 1e-4 with `--designated-sigma-mean 1.5` and `--unspec-schedule 0.4`, average 3000–6000; commands in *Training runs*), then evaluate with $w$ = 1 and $w$ = 1.25. Compare stage by stage with v4 (only the data differs): `target_acc` and in particular `cos_target`, which should rise if the targets are more consistent. Optional ablation: the same with `--lift-min` −0.03 to isolate the lift gate; 0.01 / 0.02 are not worth training (same consistency as 0, fewer counterfactual folders).
+2. **Train v5 from the base model with the whole recipe** (stage 1 done, stage 2 running on 2026-12-05) (30000 steps at lr 3e-4, average 22000–30000, 6000 steps at lr 1e-4 with `--designated-sigma-mean 1.5` and `--unspec-schedule 0.4`, average 3000–6000; commands in *Training runs*), then evaluate with $w$ = 1 and $w$ = 1.25. Compare stage by stage with v4 (only the data differs): `target_acc` and in particular `cos_target`, which should rise if the targets are more consistent. Optional ablation: the same with `--lift-min` −0.03 to isolate the lift gate; 0.01 / 0.02 are not worth training (same consistency as 0, fewer counterfactual folders).
 3. **Next data round** (new synthesis / selection):
    - a direct image check in `score_synth.py`: the VLM sees the main input and the target together ("do these two images show the same main object?"), for object mains, so targets that lost the main object are rejected whatever the concept label says;
    - `--lift-min 0` and `--margin-min 0` as defaults of `score_synth.py` (the gates exist since 2026-12-03, but are off by default);
