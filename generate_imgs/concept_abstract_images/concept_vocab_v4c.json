@@ -1,0 +1,1717 @@
+{
+ "_about": "concept_vocab_v4c.json, for the generate_targets.py / generate_elements.py runs after targets_a3: 13 object groups of 10 (130 objects; v4b added 'musical instruments' and 'sports accessories') and 15 inspiration groups of 10 (150 inspirations; v4c added 'animal surfaces', 'cosmic', 'fruit and seed sections', 'craft structures' and 'modern architecture', each giving borrowed structure and character, checked not to repeat a value or a distinctive word of geometry, lighting, color, material, environment or the objects) and 5 lighting groups of 10 (50 lighting values; v4c added 'artificial light': candlelight, firelight, string lights, fluorescent tubes, laser beams, black light, a streetlight, screen glow, disco-ball specks, a flashlight beam, so that a sampled lighting can suit an indoor or night scene, not only the outdoor sky of the natural optical phenomena). Other categories are unchanged; concept_vocab_v4.json and concept_vocab_v4b.json stay as they were for the earlier runs. Vocabulary of the Type 4 generator. A recipe = a vague idea + one object + one inspiration (always) + n-1 attributes from the five sampled categories (geometry, lighting, color, material, environment); n counts the concepts beyond the object (n=2: object, inspiration, 1 attribute; n=3: +1; n=4: +1). Every category owns one visual property, and values are written so that no two categories describe the same thing: objects are named without material or style; inspirations give structure and character (not light, faceting or ornament); geometry is form only; lighting is an optical effect on or around the object (shadows by their source, not the time of day); color is hue or palette/medium; material is substance and 2D surface pattern; environment is the background, weather, sky, time of day and photographic background effects (golden hour lives here, not in lighting). 'definition' is the visual signature the concept gives the combination image; the writer turns it into prose and writes the element prompt (what the element image shows). Every group of a category has the same size (10, color 20 + 20), so balancing values also balances groups: no separate group step. Single colors are worded as the dominant color, and half of the color draws are multi-color palettes or media, so color recipes are not mostly monochrome. Two cases are left to the writer: an inspiration may carry its own hues (malachite green, lapis blue), but a sampled color takes over the hue; a natural optical phenomenon implies its own sky (a rainbow needs sun and rain), so it takes precedence over a contradicting environment.",
+ "version": 4,
+ "always": [
+  "object",
+  "inspiration"
+ ],
+ "sampled": [
+  "geometry",
+  "lighting",
+  "color",
+  "material",
+  "environment"
+ ],
+ "neutral_environment": "a plain neutral background in soft, even light",
+ "categories": {
+  "object": {
+   "owns": "what the thing is",
+   "groups": {
+    "garments": [
+     "a trench coat",
+     "a kimono",
+     "a ball gown",
+     "a bomber jacket",
+     "a hooded cape",
+     "a tailored blazer",
+     "a summer dress",
+     "a poncho",
+     "an ankle boot",
+     "a high-top sneaker"
+    ],
+    "furniture": [
+     "an armchair",
+     "a rocking chair",
+     "a chaise longue",
+     "a bookshelf",
+     "a four-poster bed",
+     "a floor lamp",
+     "a chest of drawers",
+     "a bar stool",
+     "a folding screen",
+     "a writing desk"
+    ],
+    "architecture": [
+     "a lighthouse",
+     "a pagoda",
+     "a garden pavilion",
+     "a footbridge",
+     "a small chapel",
+     "a tree house",
+     "a water tower",
+     "a skyscraper",
+     "a windmill",
+     "an observatory"
+    ],
+    "vehicles": [
+     "a vintage car",
+     "a sailboat",
+     "a hot air balloon",
+     "a bicycle",
+     "a steam locomotive",
+     "a motor scooter",
+     "a seaplane",
+     "a gondola",
+     "a tram",
+     "a submarine"
+    ],
+    "kitchenware": [
+     "a teapot",
+     "a kettle",
+     "a coffee grinder",
+     "a pour-over coffee brewer",
+     "a cake stand",
+     "a pitcher",
+     "a ladle",
+     "a teacup and saucer",
+     "a pepper mill",
+     "a cocktail shaker"
+    ],
+    "tech": [
+     "a pair of headphones",
+     "a smartphone",
+     "a vintage camera",
+     "a turntable",
+     "a radio",
+     "a game controller",
+     "a smartwatch",
+     "a desk fan",
+     "a typewriter",
+     "a drone"
+    ],
+    "food": [
+     "a layered cake",
+     "a croissant",
+     "a bowl of ramen",
+     "a sushi platter",
+     "a stack of macarons",
+     "a fruit tart",
+     "a loaf of bread",
+     "a burger",
+     "a pretzel",
+     "a cupcake"
+    ],
+    "everyday items": [
+     "an umbrella",
+     "a backpack",
+     "a wall clock",
+     "a candle holder",
+     "a perfume bottle",
+     "a handbag",
+     "a suitcase",
+     "a birdcage",
+     "a watering can",
+     "a lantern"
+    ],
+    "jewelry": [
+     "a ring",
+     "a pendant necklace",
+     "a pair of drop earrings",
+     "a bracelet",
+     "a brooch",
+     "a tiara",
+     "a pair of cufflinks",
+     "a pocket watch",
+     "a hair comb",
+     "a locket"
+    ],
+    "sculptures": [
+     "a portrait bust",
+     "a standing figure sculpture",
+     "a reclining figure sculpture",
+     "an abstract sculpture",
+     "a relief panel",
+     "an equestrian statue",
+     "a fountain sculpture",
+     "a totem",
+     "a hanging mobile",
+     "a monument on a plinth"
+    ],
+    "origami": [
+     "an origami crane",
+     "an origami fox",
+     "an origami swan",
+     "an origami dragon",
+     "an origami elephant",
+     "a modular origami ball",
+     "an origami butterfly",
+     "an origami boat",
+     "an origami owl",
+     "an origami frog"
+    ],
+    "musical instruments": [
+     "a grand piano",
+     "a violin",
+     "an acoustic guitar",
+     "a cello",
+     "a trumpet",
+     "a saxophone",
+     "a harp",
+     "a drum kit",
+     "a flute",
+     "an accordion"
+    ],
+    "sports accessories": [
+     "a badminton racket",
+     "a shuttlecock",
+     "a golf club",
+     "a golf ball",
+     "a tennis racket",
+     "a basketball",
+     "a soccer ball",
+     "a baseball glove",
+     "a skateboard",
+     "a pair of boxing gloves"
+    ]
+   }
+  },
+  "inspiration": {
+   "owns": "borrowed structure and character",
+   "groups": {
+    "bioluminescence": [
+     {
+      "name": "a jellyfish",
+      "definition": "a translucent bell with long trailing threads and a soft inner glow"
+     },
+     {
+      "name": "bioluminescent plankton",
+      "definition": "scattered points of blue glow tracing curving trails"
+     },
+     {
+      "name": "a firefly swarm",
+      "definition": "hundreds of tiny drifting points of warm light"
+     },
+     {
+      "name": "glowing mushrooms",
+      "definition": "clustered caps with luminous gills"
+     },
+     {
+      "name": "a comb jelly",
+      "definition": "rows of shimmering ribs running along a clear body"
+     },
+     {
+      "name": "an anglerfish",
+      "definition": "a single glowing lure dangling in front of a dark body"
+     },
+     {
+      "name": "glowworm threads",
+      "definition": "curtains of hanging sticky threads beaded with light"
+     },
+     {
+      "name": "a siphonophore",
+      "definition": "a long chain of glowing translucent segments"
+     },
+     {
+      "name": "a firefly squid",
+      "definition": "a body dotted with tiny blue photophores"
+     },
+     {
+      "name": "glowing dinoflagellates",
+      "definition": "bright speckles that flare where something is touched"
+     }
+    ],
+    "corals": [
+     {
+      "name": "brain coral",
+      "definition": "dense meandering grooves and ridges"
+     },
+     {
+      "name": "staghorn coral",
+      "definition": "thick antler-like branches with knobbly tips"
+     },
+     {
+      "name": "a sea fan",
+      "definition": "a flat, fine-meshed fan of interlaced branches"
+     },
+     {
+      "name": "mushroom coral",
+      "definition": "a disc of fine radiating blades around a central slit"
+     },
+     {
+      "name": "organ pipe coral",
+      "definition": "clusters of upright tubes joined by horizontal plates"
+     },
+     {
+      "name": "table coral",
+      "definition": "a wide flat plate spreading from a single stem"
+     },
+     {
+      "name": "soft coral polyps",
+      "definition": "tiny eight-armed polyps opening like feathery stars"
+     },
+     {
+      "name": "pillar coral",
+      "definition": "upright fingers furred with extended polyps"
+     },
+     {
+      "name": "lettuce coral",
+      "definition": "thin frilly ruffled plates"
+     },
+     {
+      "name": "bubble coral",
+      "definition": "clusters of swollen water-filled pearls"
+     }
+    ],
+    "gemstones": [
+     {
+      "name": "an amethyst geode",
+      "definition": "a hollow lined with clustered crystal points"
+     },
+     {
+      "name": "a garnet cluster",
+      "definition": "packed rounded crystals on rough rock"
+     },
+     {
+      "name": "rutilated quartz",
+      "definition": "fine golden needles suspended in clear crystal"
+     },
+     {
+      "name": "malachite",
+      "definition": "swirling bands of light and dark green"
+     },
+     {
+      "name": "lapis lazuli",
+      "definition": "deep blue flecked with gold and white"
+     },
+     {
+      "name": "watermelon tourmaline",
+      "definition": "a pink core inside a green rim"
+     },
+     {
+      "name": "raw emerald crystal",
+      "definition": "a six-sided crystal clouded with inclusions"
+     },
+     {
+      "name": "turquoise matrix",
+      "definition": "sky-blue patches split by a dark vein network"
+     },
+     {
+      "name": "banded agate",
+      "definition": "translucent parallel bands following a wavy outline"
+     },
+     {
+      "name": "amber with an inclusion",
+      "definition": "warm golden translucence holding a trapped leaf"
+     }
+    ],
+    "sea waves": [
+     {
+      "name": "a curling barrel wave",
+      "definition": "a hollow tube of water curling over itself"
+     },
+     {
+      "name": "foam lace on sand",
+      "definition": "a thin lacy edge of foam spreading in curves"
+     },
+     {
+      "name": "crashing spray",
+      "definition": "an explosion of white droplets thrown upward"
+     },
+     {
+      "name": "rolling swell lines",
+      "definition": "long parallel ridges advancing in rhythm"
+     },
+     {
+      "name": "a tidal bore",
+      "definition": "a single steep wave front running upstream"
+     },
+     {
+      "name": "whitecaps",
+      "definition": "a field of small breaking white crests"
+     },
+     {
+      "name": "a wave breaking on rocks",
+      "definition": "water shattering into sheets and streams"
+     },
+     {
+      "name": "a glassy wave face",
+      "definition": "a smooth, steep, polished slope of water"
+     },
+     {
+      "name": "backwash streaks",
+      "definition": "thin sheets of water sliding back in fine streaks"
+     },
+     {
+      "name": "a rogue wave",
+      "definition": "a towering, steep wall of water"
+     }
+    ],
+    "mountains": [
+     {
+      "name": "a snow-capped peak",
+      "definition": "a sharp summit with a white cap on dark rock"
+     },
+     {
+      "name": "a knife-edge ridge",
+      "definition": "a thin, jagged crest line"
+     },
+     {
+      "name": "layered strata cliffs",
+      "definition": "tilted, banded rock layers"
+     },
+     {
+      "name": "a volcanic cone",
+      "definition": "a symmetrical slope rising to a crater rim"
+     },
+     {
+      "name": "karst towers",
+      "definition": "tall, rounded limestone pillars"
+     },
+     {
+      "name": "a glacier tongue",
+      "definition": "a cracked river of ice flowing downhill"
+     },
+     {
+      "name": "scree slopes",
+      "definition": "fans of loose broken stone"
+     },
+     {
+      "name": "a mesa",
+      "definition": "a flat top above steep sheer walls"
+     },
+     {
+      "name": "hoodoos",
+      "definition": "thin spires capped with balanced stones"
+     },
+     {
+      "name": "receding ridgelines",
+      "definition": "overlapping silhouettes fading into the distance"
+     }
+    ],
+    "forest patterns": [
+     {
+      "name": "crown shyness",
+      "definition": "a canopy split by thin winding gaps of sky"
+     },
+     {
+      "name": "a birch grove",
+      "definition": "dense vertical white trunks with dark marks"
+     },
+     {
+      "name": "mossy roots",
+      "definition": "knotted roots padded with thick moss"
+     },
+     {
+      "name": "a fern understory",
+      "definition": "layered unfurling fronds"
+     },
+     {
+      "name": "leaf litter",
+      "definition": "a scatter of overlapping fallen leaves"
+     },
+     {
+      "name": "banyan aerial roots",
+      "definition": "curtains of hanging roots fusing into pillars"
+     },
+     {
+      "name": "a bamboo grove",
+      "definition": "tall segmented stalks in close ranks"
+     },
+     {
+      "name": "a pine needle carpet",
+      "definition": "fine straight needles in random crisscross"
+     },
+     {
+      "name": "lichen crusts",
+      "definition": "rosettes of flaky lichen on bark"
+     },
+     {
+      "name": "a fairy ring",
+      "definition": "a circle of small mushrooms in grass"
+     }
+    ],
+    "flowers": [
+     {
+      "name": "a peony",
+      "definition": "dense ruffled layers of petals"
+     },
+     {
+      "name": "a protea",
+      "definition": "a spiky crown of stiff bracts around a woolly center"
+     },
+     {
+      "name": "a calla lily",
+      "definition": "a single smooth spathe curling around a spadix"
+     },
+     {
+      "name": "a passionflower",
+      "definition": "a ring of fine radiating filaments over the petals"
+     },
+     {
+      "name": "a sunflower",
+      "definition": "a dark disc of packed seeds ringed by petals"
+     },
+     {
+      "name": "an orchid",
+      "definition": "a symmetric bloom with a frilled lip"
+     },
+     {
+      "name": "a dahlia",
+      "definition": "tightly packed, cupped petals in neat rows"
+     },
+     {
+      "name": "wisteria",
+      "definition": "long hanging clusters of small blossoms"
+     },
+     {
+      "name": "a poppy",
+      "definition": "thin crumpled petals around a dark center"
+     },
+     {
+      "name": "a bird of paradise",
+      "definition": "sharp beak-like petals rising from a spathe"
+     }
+    ],
+    "ancient history": [
+     {
+      "name": "a Greek temple colonnade",
+      "definition": "a rhythm of columns under a pediment"
+     },
+     {
+      "name": "an Egyptian obelisk",
+      "definition": "a tall tapering shaft covered in carved signs"
+     },
+     {
+      "name": "a Roman amphitheater",
+      "definition": "tiers of arches wrapped in a ring"
+     },
+     {
+      "name": "the Xi'an warrior ranks",
+      "definition": "ranks of standing figures in rows"
+     },
+     {
+      "name": "Angkor temple roots",
+      "definition": "stone towers gripped by giant roots"
+     },
+     {
+      "name": "Petra",
+      "definition": "a facade carved straight out of a cliff"
+     },
+     {
+      "name": "Minoan frescoes",
+      "definition": "lively painted animals and swirling wall borders"
+     },
+     {
+      "name": "a Viking longship prow",
+      "definition": "a high curved prow ending in a carved head"
+     },
+     {
+      "name": "Chinese ritual vessels",
+      "definition": "heavy squat forms with stylized mask faces"
+     },
+     {
+      "name": "Inca stone walls",
+      "definition": "irregular blocks fitted together without gaps"
+     }
+    ],
+    "cell structures": [
+     {
+      "name": "plant cells",
+      "definition": "packed polygonal cells dotted with green bodies"
+     },
+     {
+      "name": "red blood cells",
+      "definition": "smooth round dimpled discs"
+     },
+     {
+      "name": "neurons",
+      "definition": "star-shaped bodies with long thin connecting fibers"
+     },
+     {
+      "name": "diatoms",
+      "definition": "tiny glass shells perforated with fine holes"
+     },
+     {
+      "name": "a radiolarian",
+      "definition": "a lacy spherical cage with spines"
+     },
+     {
+      "name": "onion skin cells",
+      "definition": "long brick-like cells in staggered rows"
+     },
+     {
+      "name": "a dividing cell",
+      "definition": "a cell pinching in two along a spindle of fibers"
+     },
+     {
+      "name": "leaf stomata",
+      "definition": "paired lip-shaped pores scattered over a surface"
+     },
+     {
+      "name": "trabecular bone",
+      "definition": "a spongy web of thin struts and holes"
+     },
+     {
+      "name": "a bacteria colony",
+      "definition": "a spreading cluster of rod-shaped units"
+     }
+    ],
+    "atomic structures": [
+     {
+      "name": "a Bohr atom",
+      "definition": "a nucleus circled by thin elliptical orbits"
+     },
+     {
+      "name": "electron orbitals",
+      "definition": "soft lobed clouds around a center"
+     },
+     {
+      "name": "a crystal lattice",
+      "definition": "a regular grid of spheres joined by rods"
+     },
+     {
+      "name": "a graphene sheet",
+      "definition": "a flat honeycomb net of single atoms"
+     },
+     {
+      "name": "a buckyball",
+      "definition": "a hollow ball-and-stick cage of linked atoms"
+     },
+     {
+      "name": "a water molecule model",
+      "definition": "one large sphere with two small ones at an angle"
+     },
+     {
+      "name": "a salt crystal lattice",
+      "definition": "alternating large and small spheres in a cube"
+     },
+     {
+      "name": "cloud chamber tracks",
+      "definition": "fine looping and straight particle trails"
+     },
+     {
+      "name": "atoms under an electron microscope",
+      "definition": "a field of soft round bumps in rows"
+     },
+     {
+      "name": "magnetic field lines",
+      "definition": "curved lines looping between two poles"
+     }
+    ],
+    "animal surfaces": [
+     {
+      "name": "butterfly wing scales",
+      "definition": "tiny overlapping scales laid in neat rows"
+     },
+     {
+      "name": "a peacock feather",
+      "definition": "an eye-shaped spot inside a fan of fine barbs"
+     },
+     {
+      "name": "zebra stripes",
+      "definition": "bold alternating stripes that follow the body's curves"
+     },
+     {
+      "name": "python skin",
+      "definition": "tight overlapping scales forming a diamond net"
+     },
+     {
+      "name": "a scarab beetle shell",
+      "definition": "a hard glossy shell split down the middle"
+     },
+     {
+      "name": "a tortoise shell",
+      "definition": "thick plates fitted edge to edge in a hard carapace"
+     },
+     {
+      "name": "owl plumage",
+      "definition": "soft layered feathers crossed by fine bars"
+     },
+     {
+      "name": "a pangolin",
+      "definition": "armored scales overlapping like roof shingles"
+     },
+     {
+      "name": "giraffe patches",
+      "definition": "irregular patches separated by pale lines"
+     },
+     {
+      "name": "hedgehog spines",
+      "definition": "dense quills bristling outward"
+     }
+    ],
+    "cosmic": [
+     {
+      "name": "a galaxy seen face-on",
+      "definition": "a bright core with sweeping arms of stars"
+     },
+     {
+      "name": "an emission nebula",
+      "definition": "glowing clouds of gas pierced by young stars"
+     },
+     {
+      "name": "a ringed planet",
+      "definition": "a sphere circled by thin flat bands of ice"
+     },
+     {
+      "name": "a solar prominence",
+      "definition": "a looping arc of plasma above a burning surface"
+     },
+     {
+      "name": "a comet",
+      "definition": "a bright head trailing a long tail of dust"
+     },
+     {
+      "name": "lunar craters",
+      "definition": "a pale surface pocked with round craters"
+     },
+     {
+      "name": "an eclipse corona",
+      "definition": "a black disc fringed by streaming white light"
+     },
+     {
+      "name": "Jupiter's storm bands",
+      "definition": "bands of swirling storms around a giant eye"
+     },
+     {
+      "name": "a black hole accretion disk",
+      "definition": "a dark center wrapped by a glowing warped disk"
+     },
+     {
+      "name": "a supernova remnant",
+      "definition": "an expanding shell of tangled glowing filaments"
+     }
+    ],
+    "fruit and seed sections": [
+     {
+      "name": "a pomegranate cut open",
+      "definition": "packed translucent seeds in pale chambers"
+     },
+     {
+      "name": "a lotus seed pod",
+      "definition": "a flat face pitted with round holes"
+     },
+     {
+      "name": "a pinecone",
+      "definition": "woody scales overlapping around a central axis"
+     },
+     {
+      "name": "a sliced kiwi",
+      "definition": "tiny dark seeds circling a pale core"
+     },
+     {
+      "name": "a halved grapefruit",
+      "definition": "wedge-shaped segments radiating from a center"
+     },
+     {
+      "name": "a dandelion seed head",
+      "definition": "a globe of seeds on fine feathery parachutes"
+     },
+     {
+      "name": "a maple seed",
+      "definition": "a single seed with one thin wing for spinning"
+     },
+     {
+      "name": "an artichoke",
+      "definition": "layered pointed bracts wrapped around a heart"
+     },
+     {
+      "name": "romanesco",
+      "definition": "points built from smaller points, repeating inward"
+     },
+     {
+      "name": "a halved fig",
+      "definition": "a dense interior of fine threads and tiny seeds"
+     }
+    ],
+    "craft structures": [
+     {
+      "name": "macrame",
+      "definition": "knotted cords forming an open, hanging net"
+     },
+     {
+      "name": "kintsugi",
+      "definition": "broken pieces rejoined along bright seams"
+     },
+     {
+      "name": "a patchwork quilt",
+      "definition": "pieces of cloth stitched into a grid of blocks"
+     },
+     {
+      "name": "shibori-dyed cloth",
+      "definition": "pale resist marks radiating across dyed cloth"
+     },
+     {
+      "name": "Fortuny pleats",
+      "definition": "fine dense pleats rippling down a fabric"
+     },
+     {
+      "name": "sashiko stitching",
+      "definition": "small running stitches building repeated motifs"
+     },
+     {
+      "name": "a loom warp",
+      "definition": "hundreds of taut parallel threads awaiting the weft"
+     },
+     {
+      "name": "a quipu",
+      "definition": "strands of knotted cords hanging from one main cord"
+     },
+     {
+      "name": "a Chinese paper cutting",
+      "definition": "a single sheet cut into a delicate openwork picture"
+     },
+     {
+      "name": "smocked fabric",
+      "definition": "gathered cloth held in small puckered cells"
+     }
+    ],
+    "modern architecture": [
+     {
+      "name": "a parametric facade",
+      "definition": "a skin of many panels shifting gradually across a building"
+     },
+     {
+      "name": "a cable-stayed bridge",
+      "definition": "fans of straight cables springing from a single mast"
+     },
+     {
+      "name": "a space frame roof",
+      "definition": "a vast grid of thin struts meeting at nodes"
+     },
+     {
+      "name": "diagrid bracing",
+      "definition": "diagonal members crossing over a tall building"
+     },
+     {
+      "name": "a perforated screen wall",
+      "definition": "a wall pierced by thousands of small openings"
+     },
+     {
+      "name": "a gridshell roof",
+      "definition": "a curved lattice of thin bent laths"
+     },
+     {
+      "name": "a tree-column canopy",
+      "definition": "a roof carried on columns that branch like trees"
+     },
+     {
+      "name": "a suspension bridge",
+      "definition": "a deck hung from two great sweeping cables"
+     },
+     {
+      "name": "a capsule apartment block",
+      "definition": "boxy capsules plugged around a central core"
+     },
+     {
+      "name": "an electricity pylon",
+      "definition": "an open lattice of members tapering upward to its arms"
+     }
+    ]
+   }
+  },
+  "geometry": {
+   "owns": "form",
+   "groups": {
+    "basic forms": [
+     {
+      "name": "spiral",
+      "definition": "winding up in one continuous spiral"
+     },
+     {
+      "name": "helix twist",
+      "definition": "twisted along its length like a corkscrew"
+     },
+     {
+      "name": "dome",
+      "definition": "swelling into a rounded dome"
+     },
+     {
+      "name": "faceted polyhedron",
+      "definition": "cut into flat angular facets"
+     },
+     {
+      "name": "stacked offset plates",
+      "definition": "built from flat plates stacked slightly off-center"
+     },
+     {
+      "name": "terraced steps",
+      "definition": "stepping up in terraces"
+     },
+     {
+      "name": "radial symmetry",
+      "definition": "arranged in radial symmetry around a center"
+     },
+     {
+      "name": "concentric rings",
+      "definition": "made of nested concentric rings"
+     },
+     {
+      "name": "zigzag folds",
+      "definition": "folded into sharp zigzags"
+     },
+     {
+      "name": "Moebius loop",
+      "definition": "looping back on itself like a Moebius strip"
+     }
+    ],
+    "borrowed silhouettes": [
+     {
+      "name": "amphora silhouette",
+      "definition": "the swelling body and narrow neck of an amphora"
+     },
+     {
+      "name": "hourglass silhouette",
+      "definition": "pinched in the middle like an hourglass"
+     },
+     {
+      "name": "bell silhouette",
+      "definition": "flaring out at the bottom like a bell"
+     },
+     {
+      "name": "onion dome silhouette",
+      "definition": "a bulb tapering to a point"
+     },
+     {
+      "name": "cone",
+      "definition": "narrowing to a single point"
+     },
+     {
+      "name": "arch",
+      "definition": "spanning in one tall arch"
+     },
+     {
+      "name": "tower of cylinders",
+      "definition": "built from stacked cylinders of different widths"
+     },
+     {
+      "name": "crescent",
+      "definition": "curved into a crescent"
+     },
+     {
+      "name": "teardrop streamline",
+      "definition": "streamlined into a smooth teardrop"
+     },
+     {
+      "name": "monolith",
+      "definition": "reduced to one smooth block"
+     }
+    ],
+    "structures": [
+     {
+      "name": "catenary arches",
+      "definition": "carried by hanging-chain arches"
+     },
+     {
+      "name": "cantilevered overhangs",
+      "definition": "with dramatic cantilevered overhangs"
+     },
+     {
+      "name": "interlocking modules",
+      "definition": "assembled from identical interlocking modules"
+     },
+     {
+      "name": "tensile membrane",
+      "definition": "stretched like a taut membrane between points"
+     },
+     {
+      "name": "telescoping segments",
+      "definition": "made of nested segments sliding out of each other"
+     },
+     {
+      "name": "nested shells",
+      "definition": "made of shells nested inside each other"
+     },
+     {
+      "name": "folded ribbon",
+      "definition": "one wide ribbon folded back and forth"
+     },
+     {
+      "name": "exploded layers",
+      "definition": "split into floating parallel layers"
+     },
+     {
+      "name": "ribbed fins",
+      "definition": "lined with thin parallel fins"
+     },
+     {
+      "name": "inflated pillows",
+      "definition": "puffed up into soft inflated cushions"
+     }
+    ],
+    "design styles": [
+     {
+      "name": "bauhaus",
+      "definition": "a bauhaus geometry of flat planes, circles and blocks"
+     },
+     {
+      "name": "art deco",
+      "definition": "a stepped art deco geometry with fan motifs"
+     },
+     {
+      "name": "brutalist",
+      "definition": "a heavy, blocky brutalist geometry"
+     },
+     {
+      "name": "mid-century modern",
+      "definition": "a mid-century geometry of tapered legs and soft angles"
+     },
+     {
+      "name": "memphis",
+      "definition": "a playful memphis geometry of bold shapes and squiggles"
+     },
+     {
+      "name": "art nouveau",
+      "definition": "flowing art nouveau whiplash curves"
+     },
+     {
+      "name": "constructivist",
+      "definition": "sharp constructivist diagonals and intersecting bars"
+     },
+     {
+      "name": "deconstructivist",
+      "definition": "fractured deconstructivist planes at odd angles"
+     },
+     {
+      "name": "streamline moderne",
+      "definition": "smooth rounded streamline curves with horizontal speed lines"
+     },
+     {
+      "name": "gothic",
+      "definition": "tall pointed arches and slender tracery"
+     }
+    ]
+   }
+  },
+  "lighting": {
+   "owns": "optical effect on or around the object",
+   "groups": {
+    "reflection": [
+     {
+      "name": "kaleidoscope mirrors",
+      "definition": "angled mirrors multiplying it into a radially repeating image"
+     },
+     {
+      "name": "infinity mirrors",
+      "definition": "two parallel mirrors repeating it into an endless tunnel"
+     },
+     {
+      "name": "mirror double",
+      "definition": "a large mirror beside it showing a second view"
+     },
+     {
+      "name": "still-water mirror",
+      "definition": "standing on still water, mirrored upside down"
+     },
+     {
+      "name": "rippling reflection",
+      "definition": "a reflection broken into wavy bands by ripples"
+     },
+     {
+      "name": "polished black floor",
+      "definition": "a glossy black floor reflecting it in soft streaks"
+     },
+     {
+      "name": "chrome sphere",
+      "definition": "reflected in a chrome sphere beside it, curved like a fisheye"
+     },
+     {
+      "name": "shattered mirror",
+      "definition": "reflected in broken mirror shards at different angles"
+     },
+     {
+      "name": "funhouse mirror",
+      "definition": "stretched and warped in a curved mirror"
+     },
+     {
+      "name": "window reflection",
+      "definition": "overlaid with its own faint reflection in window glass"
+     }
+    ],
+    "refraction and dispersion": [
+     {
+      "name": "prism rainbow",
+      "definition": "rainbow bands from a glass prism falling across it"
+     },
+     {
+      "name": "crystal suncatcher",
+      "definition": "dozens of small rainbow spots scattered over it"
+     },
+     {
+      "name": "water glass distortion",
+      "definition": "seen through a glass of water that bends and splits it"
+     },
+     {
+      "name": "lens ball",
+      "definition": "an inverted, curved copy of it inside a clear glass sphere"
+     },
+     {
+      "name": "frosted glass",
+      "definition": "seen through frosted glass that softens it into glowing shapes"
+     },
+     {
+      "name": "ribbed glass",
+      "definition": "split into vertical slices behind ribbed glass"
+     },
+     {
+      "name": "water caustics",
+      "definition": "shimmering networks of light from moving water over it"
+     },
+     {
+      "name": "colored glass shadows",
+      "definition": "pools of colored light cast through tinted glass"
+     },
+     {
+      "name": "translucent curtain",
+      "definition": "glowing behind a thin translucent curtain"
+     },
+     {
+      "name": "glass block wall",
+      "definition": "seen through glass blocks that break it into soft squares"
+     }
+    ],
+    "shadow": [
+     {
+      "name": "blind stripes",
+      "definition": "crossed by the striped shadows of window blinds"
+     },
+     {
+      "name": "lattice shadows",
+      "definition": "covered in the intricate shadow of a carved lattice screen"
+     },
+     {
+      "name": "leaf dapple",
+      "definition": "speckled with soft shadows of leaves"
+     },
+     {
+      "name": "projected silhouette",
+      "definition": "throwing an enlarged shadow of itself onto a wall"
+     },
+     {
+      "name": "overhead spotlight",
+      "definition": "under one spotlight with a hard pool of shadow around it"
+     },
+     {
+      "name": "uplight from below",
+      "definition": "lit from below so its shadows climb upward"
+     },
+     {
+      "name": "backlit rim",
+      "definition": "backlit so only a bright rim outlines its silhouette"
+     },
+     {
+      "name": "multiple colored shadows",
+      "definition": "three colored lights casting overlapping colored shadows"
+     },
+     {
+      "name": "grid shadow",
+      "definition": "crossed by the square shadow grid of a window frame"
+     },
+     {
+      "name": "cut-out shadow pattern",
+      "definition": "covered in shadows of shapes cut into a screen in front of it"
+     }
+    ],
+    "natural optical phenomena": [
+     {
+      "name": "rainbow arc",
+      "definition": "a rainbow arching behind it"
+     },
+     {
+      "name": "sun halo",
+      "definition": "a thin ring of light around the sun above it"
+     },
+     {
+      "name": "sun dogs",
+      "definition": "two bright rainbow spots on either side of the sun"
+     },
+     {
+      "name": "circumzenithal arc",
+      "definition": "an upside-down rainbow smile high overhead"
+     },
+     {
+      "name": "mirage",
+      "definition": "a shimmering inverted copy of it floating above the ground"
+     },
+     {
+      "name": "sun pillar",
+      "definition": "a vertical pillar of light rising from the low sun"
+     },
+     {
+      "name": "crepuscular rays",
+      "definition": "fanned beams of light breaking through clouds behind it"
+     },
+     {
+      "name": "double rainbow",
+      "definition": "two arcs, the outer one fainter with reversed colors"
+     },
+     {
+      "name": "heat shimmer",
+      "definition": "the air above the ground wavering and distorting it"
+     },
+     {
+      "name": "light pillars",
+      "definition": "tall columns of light standing over distant lamps"
+     }
+    ],
+    "artificial light": [
+     {
+      "name": "candlelight",
+      "definition": "lit close by small flickering flames, warm with soft falloff"
+     },
+     {
+      "name": "firelight",
+      "definition": "lit from one side by the flickering glow of an open fire"
+     },
+     {
+      "name": "string lights",
+      "definition": "dotted with tiny warm points of light from a string of bulbs"
+     },
+     {
+      "name": "fluorescent tubes",
+      "definition": "under flat, cool light from fluorescent tubes overhead"
+     },
+     {
+      "name": "laser beams",
+      "definition": "crossed by thin straight laser beams in hazy air"
+     },
+     {
+      "name": "ultraviolet black light",
+      "definition": "glowing under ultraviolet light, its pale parts fluorescing"
+     },
+     {
+      "name": "a single streetlight",
+      "definition": "standing in the warm pool of light under a single streetlight"
+     },
+     {
+      "name": "screen glow",
+      "definition": "lit only by the cold glow of a nearby screen"
+     },
+     {
+      "name": "disco-ball specks",
+      "definition": "sprinkled with small moving squares of light"
+     },
+     {
+      "name": "a flashlight beam",
+      "definition": "picked out of a dim space by one handheld beam"
+     }
+    ]
+   }
+  },
+  "color": {
+   "owns": "hue, palette or painting medium",
+   "groups": {
+    "single colors": [
+     {
+      "name": "mustard yellow",
+      "definition": "a warm brownish yellow as the dominant color"
+     },
+     {
+      "name": "teal",
+      "definition": "a deep blue-green as the dominant color"
+     },
+     {
+      "name": "salmon pink",
+      "definition": "a warm orange-pink as the dominant color"
+     },
+     {
+      "name": "cobalt blue",
+      "definition": "a strong pure blue as the dominant color"
+     },
+     {
+      "name": "bottle green",
+      "definition": "a rich dark green as the dominant color"
+     },
+     {
+      "name": "burnt orange",
+      "definition": "a dark smoky orange as the dominant color"
+     },
+     {
+      "name": "lavender",
+      "definition": "a soft pale purple as the dominant color"
+     },
+     {
+      "name": "crimson red",
+      "definition": "a deep saturated red as the dominant color"
+     },
+     {
+      "name": "charcoal black",
+      "definition": "a soft dark grey-black as the dominant color"
+     },
+     {
+      "name": "ivory white",
+      "definition": "a warm off-white as the dominant color"
+     },
+     {
+      "name": "sage green",
+      "definition": "a muted grey-green as the dominant color"
+     },
+     {
+      "name": "magenta",
+      "definition": "a vivid purple-pink as the dominant color"
+     },
+     {
+      "name": "aqua",
+      "definition": "a bright greenish blue as the dominant color"
+     },
+     {
+      "name": "golden yellow",
+      "definition": "a bright warm yellow as the dominant color"
+     },
+     {
+      "name": "plum purple",
+      "definition": "a dark reddish purple as the dominant color"
+     },
+     {
+      "name": "mint green",
+      "definition": "a pale fresh green as the dominant color"
+     },
+     {
+      "name": "blush pink",
+      "definition": "a pale rosy pink as the dominant color"
+     },
+     {
+      "name": "chartreuse",
+      "definition": "an acid yellow-green as the dominant color"
+     },
+     {
+      "name": "indigo",
+      "definition": "a dark blue-violet as the dominant color"
+     },
+     {
+      "name": "silver grey",
+      "definition": "a cool light grey as the dominant color"
+     }
+    ],
+    "palettes and media": [
+     {
+      "name": "pastel palette",
+      "definition": "soft, chalky low-contrast pastels"
+     },
+     {
+      "name": "watercolor",
+      "definition": "soft washes with bleeding edges and paper showing through"
+     },
+     {
+      "name": "oil paint",
+      "definition": "rich colors in thick visible brushstrokes"
+     },
+     {
+      "name": "gouache",
+      "definition": "flat matte areas of opaque color"
+     },
+     {
+      "name": "ink wash",
+      "definition": "black ink washes in many shades of grey"
+     },
+     {
+      "name": "sepia",
+      "definition": "warm brown monochrome"
+     },
+     {
+      "name": "cyanotype",
+      "definition": "white forms on Prussian blue"
+     },
+     {
+      "name": "duotone",
+      "definition": "only two strong colors"
+     },
+     {
+      "name": "jewel tones",
+      "definition": "deep saturated emerald, sapphire and ruby"
+     },
+     {
+      "name": "earth tones",
+      "definition": "browns, ochres and muted greens"
+     },
+     {
+      "name": "neon palette",
+      "definition": "fluorescent pinks, greens and blues"
+     },
+     {
+      "name": "faded film",
+      "definition": "washed-out colors of an old photograph"
+     },
+     {
+      "name": "teal and orange",
+      "definition": "complementary teal against warm orange"
+     },
+     {
+      "name": "mediterranean",
+      "definition": "whitewashed white with deep sea blue"
+     },
+     {
+      "name": "autumn palette",
+      "definition": "rust, amber and dry gold"
+     },
+     {
+      "name": "nordic muted",
+      "definition": "soft greys, pale wood tones and faded blue"
+     },
+     {
+      "name": "tropical brights",
+      "definition": "saturated hot pink, lime and turquoise"
+     },
+     {
+      "name": "indigo and vermilion",
+      "definition": "deep indigo with sharp vermilion accents"
+     },
+     {
+      "name": "primary colors",
+      "definition": "pure red, yellow and blue blocks"
+     },
+     {
+      "name": "desert sunset",
+      "definition": "a gradient from apricot to dusty violet"
+     }
+    ]
+   }
+  },
+  "material": {
+   "owns": "substance and surface pattern",
+   "groups": {
+    "fabrics": [
+     {
+      "name": "satin",
+      "definition": "smooth fabric with a liquid sheen"
+     },
+     {
+      "name": "chunky knit wool",
+      "definition": "thick knitted wool loops"
+     },
+     {
+      "name": "linen",
+      "definition": "coarse, slightly crumpled woven fabric"
+     },
+     {
+      "name": "velvet",
+      "definition": "soft pile catching light and shadow"
+     },
+     {
+      "name": "tweed",
+      "definition": "rough flecked woolen weave"
+     },
+     {
+      "name": "tulle",
+      "definition": "layers of fine see-through netting"
+     },
+     {
+      "name": "felt",
+      "definition": "dense matte pressed wool"
+     },
+     {
+      "name": "lace",
+      "definition": "delicate openwork fabric"
+     },
+     {
+      "name": "corduroy",
+      "definition": "soft fabric in raised parallel wales"
+     },
+     {
+      "name": "leather",
+      "definition": "smooth tanned leather"
+     }
+    ],
+    "natural materials": [
+     {
+      "name": "oak wood",
+      "definition": "pale wood with open grain"
+     },
+     {
+      "name": "walnut wood",
+      "definition": "dark wood with swirling grain"
+     },
+     {
+      "name": "teak",
+      "definition": "warm golden-brown oiled wood"
+     },
+     {
+      "name": "cork",
+      "definition": "light, porous speckled cork"
+     },
+     {
+      "name": "rattan weave",
+      "definition": "woven cane strips"
+     },
+     {
+      "name": "marble",
+      "definition": "white stone with grey veins"
+     },
+     {
+      "name": "granite",
+      "definition": "speckled hard stone"
+     },
+     {
+      "name": "slate",
+      "definition": "dark split stone in layers"
+     },
+     {
+      "name": "travertine",
+      "definition": "pale pitted stone"
+     },
+     {
+      "name": "raw clay",
+      "definition": "unfired earthy clay with finger marks"
+     }
+    ],
+    "metals and others": [
+     {
+      "name": "brushed steel",
+      "definition": "metal with fine parallel brushing lines"
+     },
+     {
+      "name": "hammered copper",
+      "definition": "copper with small dents"
+     },
+     {
+      "name": "gold leaf",
+      "definition": "thin crinkled sheets of gold"
+     },
+     {
+      "name": "patinated bronze",
+      "definition": "bronze with green-blue patina"
+     },
+     {
+      "name": "rusted iron",
+      "definition": "flaking orange-brown rust"
+     },
+     {
+      "name": "polished porcelain",
+      "definition": "smooth glossy white ceramic"
+     },
+     {
+      "name": "raw concrete",
+      "definition": "grey concrete with formwork marks"
+     },
+     {
+      "name": "resin",
+      "definition": "glossy cast resin"
+     },
+     {
+      "name": "terracotta",
+      "definition": "unglazed red-brown fired clay"
+     },
+     {
+      "name": "crackle glaze",
+      "definition": "glossy glaze crazed with fine cracks"
+     }
+    ],
+    "patterns": [
+     {
+      "name": "mosaic",
+      "definition": "built from small tiles with visible grout"
+     },
+     {
+      "name": "zellige tiles",
+      "definition": "glossy hand-cut tiles in star patterns"
+     },
+     {
+      "name": "azulejo tiles",
+      "definition": "painted tiles with blue ornament"
+     },
+     {
+      "name": "terrazzo",
+      "definition": "chips of stone set in a smooth base"
+     },
+     {
+      "name": "herringbone",
+      "definition": "a herringbone pattern"
+     },
+     {
+      "name": "checkerboard",
+      "definition": "a checkerboard of squares"
+     },
+     {
+      "name": "meander border",
+      "definition": "a squared meander border"
+     },
+     {
+      "name": "Celtic knotwork",
+      "definition": "endless interlaced Celtic bands"
+     },
+     {
+      "name": "girih",
+      "definition": "Islamic star-and-polygon pattern"
+     },
+     {
+      "name": "paisley",
+      "definition": "curling paisley motifs"
+     }
+    ]
+   }
+  },
+  "environment": {
+   "owns": "background, weather, sky and time, photographic effects",
+   "groups": {
+    "weather": [
+     {
+      "name": "gentle snowfall",
+      "definition": "large snowflakes drifting in the air"
+     },
+     {
+      "name": "blizzard",
+      "definition": "driving snow and whiteout"
+     },
+     {
+      "name": "light rain",
+      "definition": "fine rain falling with wet surfaces"
+     },
+     {
+      "name": "thunderstorm",
+      "definition": "dark storm clouds with lightning"
+     },
+     {
+      "name": "fog bank",
+      "definition": "thick fog hiding everything behind it"
+     },
+     {
+      "name": "morning mist",
+      "definition": "thin mist hanging low"
+     },
+     {
+      "name": "windy autumn",
+      "definition": "leaves blowing past in the wind"
+     },
+     {
+      "name": "sandstorm",
+      "definition": "a hazy orange wall of blowing sand"
+     },
+     {
+      "name": "hailstorm",
+      "definition": "hailstones bouncing on the ground"
+     },
+     {
+      "name": "frost",
+      "definition": "everything around rimed with white frost"
+     }
+    ],
+    "sky and time": [
+     {
+      "name": "golden hour",
+      "definition": "warm, low, amber sunlight"
+     },
+     {
+      "name": "blue hour",
+      "definition": "deep blue twilight"
+     },
+     {
+      "name": "sunrise",
+      "definition": "a pink and orange dawn sky"
+     },
+     {
+      "name": "starry night",
+      "definition": "a clear sky full of stars"
+     },
+     {
+      "name": "full moon night",
+      "definition": "cool moonlight with a bright full moon"
+     },
+     {
+      "name": "overcast noon",
+      "definition": "flat white daylight"
+     },
+     {
+      "name": "sunset afterglow",
+      "definition": "a fading red-violet horizon"
+     },
+     {
+      "name": "aurora night",
+      "definition": "green aurora curtains in the night sky"
+     },
+     {
+      "name": "milky way",
+      "definition": "the band of the milky way overhead"
+     },
+     {
+      "name": "stormy dusk",
+      "definition": "a dramatic dark evening sky"
+     }
+    ],
+    "photographic effects": [
+     {
+      "name": "city bokeh",
+      "definition": "soft round blurred city lights behind it"
+     },
+     {
+      "name": "light trails",
+      "definition": "streaks of moving lights from a long exposure"
+     },
+     {
+      "name": "motion blur",
+      "definition": "a background streaked by motion"
+     },
+     {
+      "name": "shallow depth of field",
+      "definition": "a creamy, fully blurred background"
+     },
+     {
+      "name": "film grain",
+      "definition": "visible grain of analog film"
+     },
+     {
+      "name": "tilt-shift",
+      "definition": "a miniature-like band of focus"
+     },
+     {
+      "name": "star trails",
+      "definition": "circular trails of stars from a long exposure"
+     },
+     {
+      "name": "high key",
+      "definition": "an almost all-white bright scene"
+     },
+     {
+      "name": "low key",
+      "definition": "a near-black, moody background"
+     },
+     {
+      "name": "lens flare",
+      "definition": "streaks and circles from a bright light in frame"
+     }
+    ],
+    "backdrops": [
+     {
+      "name": "seamless color backdrop",
+      "definition": "a single-color studio paper backdrop"
+     },
+     {
+      "name": "gradient backdrop",
+      "definition": "a smooth color gradient behind it"
+     },
+     {
+      "name": "stage smoke",
+      "definition": "low smoke drifting across a dark stage"
+     },
+     {
+      "name": "confetti",
+      "definition": "confetti falling through the air"
+     },
+     {
+      "name": "underwater",
+      "definition": "deep blue water with floating particles"
+     },
+     {
+      "name": "outer space",
+      "definition": "black space with distant stars and a planet"
+     },
+     {
+      "name": "desert plain",
+      "definition": "a flat empty desert to the horizon"
+     },
+     {
+      "name": "snowfield",
+      "definition": "an endless white snowfield"
+     },
+     {
+      "name": "rooftop at night",
+      "definition": "a city rooftop with skyline behind"
+     },
+     {
+      "name": "empty gallery",
+      "definition": "a white gallery room with a polished floor"
+     }
+    ]
+   }
+  }
+ }
+}
