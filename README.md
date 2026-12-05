@@ -1,4 +1,5 @@
 # Inspiration Seeds: Multi-Input Decomposition (work in progress)
+2026.12.05
 
 This repository builds on [Inspiration Seeds](https://arxiv.org/abs/2602.08615) (Goldberg, Richardson, Vinker) [1], which combines two input images into a new object using FLUX.1 Kontext with a LoRA trained on synthetic triplets. The triplets come from decomposing a source image into two concept clusters of CLIP-SAE features.
 
