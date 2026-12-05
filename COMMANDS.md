@@ -1,16 +1,16 @@
-# 常用指令（InspirationSeeds-ext，shared 环境）
+# Frequently used commands (InspirationSeeds-ext, shared environment)
 
-整理自 2026-11 底到 12-05 的对话，按流程顺序排列。参数含义和原理见 README。
+Collected from the work of late November to 2026-12-05, in pipeline order. See the README for what the options mean and why.
 
-约定：
-- 所有命令都在 shared 里运行。脚本用 `python $SH/<script>.py` 调用。
-- 数据相关的命令在 `$FULL` 目录下运行：manifest 里存的是相对路径，cache 的 key 是解析后的绝对路径，换目录运行会找不到 latent。
-- 训练和评估的 `--data-dir`、`--cache-dir` 写绝对路径，这样 `args.json` 里记的就是绝对路径，之后评估不用再覆盖。
-- 占 GPU 的命令先用 `nvidia-smi` 看哪些卡空闲；评估不要和训练抢同一张卡。
+Conventions:
+- Every command runs in the shared space; scripts are called as `python $SH/<script>.py`.
+- Data commands run from `$FULL`: the manifests store relative paths and the cache keys are the resolved absolute paths, so from another folder the latents are not found.
+- Give `--data-dir` / `--cache-dir` of training and evaluation as absolute paths: `args.json` then records absolute paths, and later evaluations need no overrides.
+- Before a GPU job, check the free GPUs with `nvidia-smi`; never run an evaluation on a GPU that is training.
 
 ---
 
-## 0. 环境
+## 0. Environment
 
 ```bash
 SH=/shared/sc331/genai/InspirationSeeds-ext
@@ -22,7 +22,7 @@ cd $FULL
 nvidia-smi                                   # free GPUs
 ```
 
-**从 /home 同步到 shared**（shared 上不能 chgrp，所以要加 `--no-g --no-o`；先 dry-run 看会改哪些文件）：
+**Sync from /home to shared** (chgrp is not permitted on shared, hence `--no-g --no-o`; dry-run first to see what would change):
 
 ```bash
 SRC=/home/xz127/InspirationSeeds/InspirationSeeds          # adjust to the source copy
@@ -31,7 +31,7 @@ rsync -a --no-g --no-o --info=progress2 $SRC/runs/<run>/ $RUNS/<run>/
 rsync -a --no-g --no-o --info=progress2 $SRC/data/<folder>/ $FULL/data/<folder>/
 ```
 
-**修复 `drop/` 软链接**（score_synth 导出时生成的是绝对路径的软链接，复制后仍指向 /home）：
+**Fix the `drop/` symlinks** (the score_synth export writes absolute symlinks; after copying they still point to /home):
 
 ```bash
 find $FULL/data/<selection>/review -type l | while read -r l; do
@@ -40,7 +40,7 @@ find $FULL/data/<selection>/review -type l | while read -r l; do
 done
 ```
 
-在 shared 里直接生成的 selection 不需要做这一步。
+Selections exported directly in shared do not need this.
 
 ---
 
@@ -51,14 +51,14 @@ done
 python $SH/fetch_samples.py
 ```
 
-`samples/source_v2` 由两个生成结果的文件夹合并而成：
+`samples/source_v2` is the union of two folders of generated sources:
 
-| 来源 | 内容 |
+| Folder | Content |
 |---|---|
-| `$SH/generate_imgs/output/abstract/v1/sources` | 抽象类 source |
-| `$SH/generate_imgs/curated_ideas/output/concepts/targets_a5_updated_vocab_camera_angle_change/sources` | concept 类 source |
+| `$SH/generate_imgs/output/abstract/v1/sources` | abstract sources |
+| `$SH/generate_imgs/curated_ideas/output/concepts/targets_a5_updated_vocab_camera_angle_change/sources` | concept sources |
 
-合并时用 `cp`，不要用 `mv`。现有文件名带前缀（例如 `a_0056_3`、`r_0405_a5`），看起来是在合并时加上去、用来区分两个来源的。下面的命令按"抽象类加 `a_`、concept 类加 `r_`"重建，是根据文件名推断的；重新合并前，先和现有的 `samples/source_v2` 对一下文件名和数量：
+Merge with `cp`, never `mv`. The existing file names carry a prefix (e.g. `a_0056_3`, `r_0405_a5`), apparently added at the merge to tell the two sources apart. The commands below rebuild it with `a_` for abstract and `r_` for concept sources; this rule is inferred from the file names, so compare names and counts with the existing `samples/source_v2` before merging again:
 
 ```bash
 ABS=$SH/generate_imgs/output/abstract/v1/sources
@@ -74,7 +74,7 @@ for f in $CON/*; do cp -n "$f" "samples/source_v2/r_$(basename "$f")"; done
 
 ---
 
-## 2. 图像分解（decompose sweep + 打分）
+## 2. Decomposition (sweep + scoring)
 
 ```bash
 SRC_DIR=samples/source_v2
@@ -92,12 +92,12 @@ python $SH/score_sweep.py --sweep-root $SWEEP --image-dir $SRC_DIR --gpus 0-7
 python $SH/score_sweep.py --sweep-root $SWEEP --export-no-main data/no_main_v2 --export-main $GEN
 ```
 
-- 单张图测试：`python $SH/decompose.py --image <img> --output-dir output/decompose/test --debug-images`
-- 一旦开始合成，就不要再改 main pick 并重新导出：导出会删除不再被选中的文件夹，已经合成的 target 就找不到对应的 input 了。
+- One image, with diagnostic images: `python $SH/decompose.py --image <img> --output-dir output/decompose/test --debug-images`
+- Once synthesis has started, do not change the main picks and export again: the export deletes folders that are no longer picks, and the synthesized targets lose their inputs.
 
 ---
 
-## 3. 指定主体的 target 合成
+## 3. Designated-subject target synthesis
 
 ```bash
 SYNTH=data/synth_v2
@@ -114,20 +114,20 @@ python $SH/score_synth.py --synth-root $SYNTH --decomp-root data/no_main_v2 \
 python $SH/synthesize_sweep.py --root $GEN --output-dir $SYNTH --seeds 0,1 --retry-unpicked --gpus 0-7
 ```
 
-测试少量文件夹时加 `--limit 3`；只要物体类 main 时加 `--no-attr-mains`。
+Add `--limit 3` for a quick test, `--no-attr-mains` for object mains only.
 
 ---
 
-## 4. 数据筛选（score_synth 选 target）
+## 4. Target selection (`score_synth.py`)
 
-公共参数。每次都要用**相同的相对路径、在 `$FULL` 下运行**，否则缓存对不上，会重新计算 CLIP / DINO：
+Common options. Always use **the same relative paths, from `$FULL`**; otherwise the caches do not match and CLIP / DINO are recomputed:
 
 ```bash
 COMMON="--decomp-root data/no_main_v2 --source-dir samples/source_v2 \
     --inventory-dir output/decompose/sweep_source_v2/_sources --copy-max 0.82 --dino-copy-max 0.9"
 ```
 
-**导出一个 selection**（v5 用的设置：lift ≥ 0，CLIP margin ≥ 0）：
+**Export a selection** (v5 setting: lift ≥ 0, CLIP margin ≥ 0):
 
 ```bash
 python $SH/score_synth.py --synth-root data/synth_v2_clean $COMMON \
@@ -138,12 +138,12 @@ mkdir -p data/synth_v2_clean/_review_v5_lift000_clip0
 cp data/synth_v2_clean/_review/{cells.csv,picks.csv,summary.json} data/synth_v2_clean/_review_v5_lift000_clip0/
 ```
 
-检查：
-- 最后一行应该是 `new work: none (all cached)`；
-- `mains with a pick` 的数量；
-- `summary.json` 里 fail reasons 的分布（`no_effect` / `not_dominant`）。
+Check:
+- the last line should be `new work: none (all cached)`;
+- the number of `mains with a pick`;
+- the fail reasons in `summary.json` (`no_effect` / `not_dominant`).
 
-**一致性检查**（target 是否更像它自己的 main；结果按 clip_margin 分组，可以和评估结果对照）：
+**Consistency check** (is each target closer to its own main than to the other inputs; grouped by `clip_margin`, optionally joined with evaluation results):
 
 ```bash
 python $SH/check_main_target.py --review-dir data/selection_v2/review --data-dir data/multiref_v2 \
@@ -151,7 +151,7 @@ python $SH/check_main_target.py --review-dir data/selection_v2/review --data-dir
     --out $SH/outputs/main_target_check
 ```
 
-**在 synth 层永久排除一部分 main**（复制 synth root，在 `overrides.csv` 里写 `none`，再重新导出）：
+**Exclude mains permanently at the synth level** (copy the synth root, set them to `none` in `overrides.csv`, export again):
 
 ```bash
 rsync -a --exclude '_review' --exclude '_logs' data/synth_v2/ data/synth_v2_clean/
@@ -160,7 +160,7 @@ python $SH/score_synth.py --synth-root data/synth_v2_clean $COMMON --lift-min 0 
     --export-review data/selection_v2_clean_lift000/review
 ```
 
-**统计每个 selection 里有 ≥ 2 个 main 被选中的文件夹数**（按 `multiref_v2` 的 val 划分 train / val）：
+**Count the folders with ≥ 2 picked mains per selection** (train / val split of `multiref_v2`):
 
 ```bash
 python - <<'EOF'
@@ -200,9 +200,9 @@ EOF
 
 ---
 
-## 5. 构建数据集
+## 5. Building the dataset
 
-**保留旧的 val 划分**：先 build 到临时目录，train 取所有 stem 不在旧 val 里的样本，val 直接复制 `multiref_v2` 的。cache 共用 `multiref_v2/cache`。
+**Keep the old validation split**: build into a temporary folder; train = every sample whose stem is not in the old validation set, val = copy of `multiref_v2/val.jsonl`. The cache `multiref_v2/cache` is shared.
 
 ```bash
 python $SH/build_dataset.py --decomp-root data/no_main_v2 \
@@ -227,7 +227,7 @@ python $SH/cache_features.py --manifest-dir $FULL/data/multiref_v5 --cache-dir $
     --target-size 1024 --ref-augs 4
 ```
 
-**clean val**：只保留 target 和 v5 选择一致的 designated 样本，unspecified 全部保留。只用于评估，不改动 `multiref_v5`。
+**Clean validation set**: keep the designated samples whose target is the v5 pick, and every unspecified sample. For evaluation only; `multiref_v5` is not changed.
 
 ```bash
 python - <<'EOF'
@@ -259,7 +259,7 @@ with open(OUT / "val.jsonl", "w") as f:
 EOF
 ```
 
-**检查 cache 是否完整**（训练是用到时才读 latent，缺了会在中途报错）：
+**Check that the cache is complete** (training loads a latent only when it is drawn, so a missing one fails mid-run):
 
 ```bash
 PYTHONPATH=$SH python - <<'EOF'
@@ -279,7 +279,7 @@ EOF
 
 ---
 
-## 6. 训练（两阶段 + 权重平均）
+## 6. Training (two stages + weight averaging)
 
 ```bash
 DATA="--data-dir $FULL/data/multiref_v5 --cache-dir $FULL/data/multiref_v2/cache"
@@ -306,11 +306,11 @@ python $SH/average_lora.py --checkpoints $RUNS/v5_lowlr_hs/checkpoint-00{3,4,5,6
     --output $RUNS/v5_lowlr_hs_avg/checkpoint-avg_003000-006000
 ```
 
-- 刚开始训练时检查 `grep -E '"data_dir"|"cache_dir"' $RUNS/v5_full/args.json`，应该是绝对路径。
-- 平均之后看 `average_lora.py` 输出的 `shrink`，不应该远小于 1。
-- 训练过程看 `$RUNS/<run>/samples/step_XXXXXX.jpeg` 和下面的 log 汇总。
+- After the start, `grep -E '"data_dir"|"cache_dir"' $RUNS/v5_full/args.json` should show absolute paths.
+- After averaging, `shrink` in the output of `average_lora.py` should not be much below 1.
+- During training, look at `$RUNS/<run>/samples/step_XXXXXX.jpeg` and the log summary below.
 
-**log 汇总**（val loss 和 designation gap，每 2000 步一行）：
+**Log summary** (validation loss and designation gap, one line per 2000 steps):
 
 ```bash
 python - <<'EOF'
@@ -328,9 +328,9 @@ EOF
 
 ---
 
-## 7. 评估
+## 7. Evaluation
 
-**在 clean val 上评估**，一个 checkpoint 占一张卡，结果写到 `<ckpt>/eval_valclean/`：
+**Evaluate on the clean validation set**, one GPU per checkpoint, results in `<ckpt>/eval_valclean/`:
 
 ```bash
 cd $FULL
@@ -345,11 +345,11 @@ run 1 $RUNS/v5_full_avg/checkpoint-avg_022000-030000   v5_full_avg
 tail -n 2 $SH/outputs/eval_logs/valclean_*.log
 ```
 
-- 评估完整 val（和以前的结果可比）：把 `--data-dir` 换成 `$FULL/data/multiref_v5`，`--output-dir` 换成 `$2/eval`。
-- main guidance：加 `--main-guidance 1.25 --main-guidance-min-sigma 0.5`，并改用另一个 `--output-dir`（比如 `$2/eval_valclean_mg1.25`）。
-- 每个评估大约 1.5–2 小时；32 个样本时各项准确率的误差约 ±0.08。
+- Full validation set (comparable with the earlier results): `--data-dir $FULL/data/multiref_v5` and `--output-dir $2/eval`.
+- Main guidance: add `--main-guidance 1.25 --main-guidance-min-sigma 0.5` and use another `--output-dir` (e.g. `$2/eval_valclean_mg1.25`).
+- One evaluation takes about 1.5–2 h; with 32 samples the accuracies have a noise of about ±0.08.
 
-**汇总表**：
+**Summary table**:
 
 ```bash
 cd $SH
@@ -375,9 +375,9 @@ for c in CKPTS:
 EOF
 ```
 
-怎么看：`target_acc`、`input_acc` 越高越好；`cos_main` 要接近 `cos_target_input`，明显低于它说明跟 main 跟得不够，明显高于它说明在复制 main；`near_copy_rate` 要低；`cos_target` 是生成图和 target 的绝对接近程度。
+Reading it: higher `target_acc` and `input_acc` are better; `cos_main` should approach `cos_target_input` (clearly below = the main is followed too weakly, clearly above = the main is copied); `near_copy_rate` should be low; `cos_target` is how close the outputs get to their targets in absolute terms.
 
-**推理**：
+**Inference**:
 
 ```bash
 python $SH/generate_multi.py --folder data/no_main_v2/<folder> --main 2 \
@@ -385,4 +385,4 @@ python $SH/generate_multi.py --folder data/no_main_v2/<folder> --main 2 \
     --main-guidance 1 1.25 --main-guidance-min-sigma 0.5 --num-seeds 2 --output-dir $SH/outputs/multi
 ```
 
-**陌生输入测试**（生成简单物体图，测 2/3/4 张输入、有无 main 的情况；原 Inspiration Seeds 的 LoRA 用 `--original`）：`python $SH/test_unseen.py --help` 查看参数。之前的结果在 `$SH/outputs/unseen/`，用 `--sets-from $SH/outputs/unseen/lowlr_avg/sets.json` 可以复用同一批输入组。
+**Unseen inputs** (generated simple objects, 2 / 3 / 4 inputs, with and without a main; `--original` tests the released Inspiration Seeds LoRA): see `python $SH/test_unseen.py --help`. Earlier results are in `$SH/outputs/unseen/`; `--sets-from $SH/outputs/unseen/lowlr_avg/sets.json` reuses the same input sets.
