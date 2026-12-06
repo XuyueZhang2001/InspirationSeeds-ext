@@ -1,6 +1,9 @@
 """
 train_multiref.py -- LoRA (+ main-image role embedding) fine-tuning of FLUX.1 Kontext dev with 2-4 references.
-Last modified: 2026-11-26 (--ref-aug-prob / --ref-aug-on: reference augmentation from the cache)
+Last modified: 2026-12-05 (--lr-schedule constant / cosine / wsd with --lr-decay-start, --lr-min:
+               learning-rate decay instead of averaging checkpoints afterwards;
+               --designated-sigma-mean-schedule: mean of the designated sigma over training progress)
+               2026-11-26 (--ref-aug-prob / --ref-aug-on: reference augmentation from the cache)
                2026-11-25 (several GPUs: data parallel with torchrun or --gpus; gradients of the trainable
                parameters averaged over the GPUs after every optimizer step)
                2026-11-22 (--overfit-folders: overfitting test on named folders; default --main-t 2 -> 3)
@@ -47,6 +50,24 @@ Sigma sampling of the designated samples
     sigma 0.73). Unspecified samples keep --weighting-scheme. The loss weighting is unchanged.
     Note: --weighting-scheme logit_normal indexes the DESCENDING sigma table with u, so there a
     positive --logit-mean favours LOW sigma (as in the diffusers example).
+
+Learning-rate schedule (--lr-schedule, default constant)
+    constant  linear warmup over --warmup-steps, then --lr (the behaviour before 2026-12-05)
+    cosine    warmup, then cosine decay from --lr to --lr-min over the remaining steps
+    wsd       warmup-stable-decay: warmup, constant --lr until --lr-decay-start (fraction of
+              --max-steps), then cosine decay to --lr-min at --max-steps
+    With a constant learning rate the LoRA keeps wandering around the plateau, so single
+    checkpoints oscillate and had to be averaged afterwards (average_lora.py); a decay lets the
+    weights settle by themselves. wsd keeps the full learning rate for the part of training in
+    which the designation is learned (the plateau started at about 60 % of 30000 steps in v4 / v5).
+    The same factor applies to every parameter group (--role-lr included). The learning rate
+    depends only on the step, so --resume continues the schedule exactly.
+
+Schedule of the designated sigma (--designated-sigma-mean-schedule, default none)
+    Piecewise-linear "progress:value" points, as --unspec-schedule (e.g. "0:1.0,0.6:1.0,0.75:1.5");
+    it replaces the constant --designated-sigma-mean of --designated-sigma logit_normal. Together
+    with --unspec-schedule this moves the second stage of the earlier recipe (more designated
+    samples at higher noise) into the decay phase of one run. Logged: sigma_mean_designated.
 
 Reference augmentation (--ref-aug-prob, default 0 = off)
     The targets of the designated pool are synthesized from the main input (img2img), so they share
@@ -129,6 +150,15 @@ Usage
     # with reference augmentation (first: cache_features.py --ref-augs 4)
     python train_multiref.py --data-dir data/multiref --output-dir runs/v3_aug --ref-aug-prob 0.5
 
+    # one run with learning-rate decay (setting of runs/v6): 4 GPUs x 2 = 8 samples per step,
+    # full lr until 60 %, cosine decay to 1e-5; more designated samples at higher noise during the decay
+    python train_multiref.py --gpus 0-3 --data-dir data/multiref_v5 --cache-dir data/multiref_v2/cache \
+        --output-dir runs/v6 --ref-aug-prob 0.5 --max-steps 25000 --grad-accum 2 \
+        --lr 3e-4 --warmup-steps 200 --lr-schedule wsd --lr-decay-start 0.6 --lr-min 1e-5 \
+        --unspec-schedule 0:0.5,0.6:0.5,0.75:0.4 \
+        --designated-sigma logit_normal --designated-sigma-mean-schedule 0:1.0,0.6:1.0,0.75:1.5 \
+        --val-every 500 --image-every 2000 --save-every 1000
+
 Several GPUs (data parallel)
     python train_multiref.py --gpus 0,1,2,3 ...            # restarts itself with torchrun on GPUs 0-3
     CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --standalone --nproc_per_node 4 train_multiref.py ...
@@ -145,6 +175,7 @@ Several GPUs (data parallel)
 import argparse
 import builtins
 import json
+import math
 import os
 import random
 import subprocess
@@ -244,7 +275,14 @@ def parse_args():
     g.add_argument("--lr", type=float, default=1e-4, help="LoRA learning rate")
     g.add_argument("--role-lr", type=float, default=1e-3, help="E_main learning rate")
     g.add_argument("--weight-decay", type=float, default=1e-4, help="Weight decay of the LoRA parameters")
-    g.add_argument("--warmup-steps", type=int, default=500, help="Linear warmup, then constant")
+    g.add_argument("--warmup-steps", type=int, default=500, help="Linear warmup at the start of every schedule")
+    g.add_argument("--lr-schedule", choices=["constant", "cosine", "wsd"], default="constant",
+                   help="After the warmup: constant, cosine decay to --lr-min, or warmup-stable-decay "
+                        "(constant until --lr-decay-start, then cosine decay to --lr-min)")
+    g.add_argument("--lr-decay-start", type=float, default=0.6,
+                   help="--lr-schedule wsd: training progress (fraction of --max-steps) where the decay starts")
+    g.add_argument("--lr-min", type=float, default=0.0,
+                   help="Learning rate at --max-steps for cosine / wsd (the other groups are scaled alike)")
     g.add_argument("--max-grad-norm", type=float, default=1.0)
     g.add_argument("--weighting-scheme", choices=["none", "logit_normal", "mode", "cosmap", "sigma_sqrt"],
                    default="none", help="Timestep density / loss weighting (none = uniform sigma)")
@@ -256,6 +294,9 @@ def parse_args():
                    help="Sigma density of designated samples: same as unspecified, or "
                         "sigma = sigmoid(N(mean, std)) (mean > 0 favours HIGH sigma)")
     g.add_argument("--designated-sigma-mean", type=float, default=1.0)
+    g.add_argument("--designated-sigma-mean-schedule", default=None,
+                   help='Mean of --designated-sigma logit_normal over training progress, "progress:value" '
+                        'points (e.g. "0:1.0,0.6:1.0,0.75:1.5"); replaces --designated-sigma-mean')
     g.add_argument("--designated-sigma-std", type=float, default=1.0)
     g.add_argument("--seed", type=int, default=0)
 
@@ -454,17 +495,65 @@ def load_lora_into(transformer, path):
     print(f"init LoRA {path}: {len(state)} tensors, {len(unexpected)} unexpected keys")
 
 
+class ValueSchedule:
+    """Piecewise-linear value over training progress in [0, 1] ("progress:value" points, or one value)."""
+
+    def __init__(self, spec: str):
+        points = []
+        for part in str(spec).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if ":" in part:
+                x, y = part.split(":")
+                points.append((float(x), float(y)))
+            else:
+                points.append((0.0, float(part)))
+        if not points:
+            raise ValueError(f"Empty schedule {spec!r}")
+        self.points = sorted(points)
+        self.spec = spec
+
+    def __call__(self, progress: float) -> float:
+        pts = self.points
+        if progress <= pts[0][0]:
+            return pts[0][1]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            if progress <= x1:
+                return y0 if x1 == x0 else y0 + (y1 - y0) * (progress - x0) / (x1 - x0)
+        return pts[-1][1]
+
+
+def lr_factor(step: int, args) -> float:
+    """Multiplier of the base learning rates after `step` optimizer steps (LambdaLR)."""
+    warm = min(1.0, (step + 1) / max(1, args.warmup_steps))
+    if args.lr_schedule == "constant":
+        return warm
+    min_ratio = args.lr_min / args.lr if args.lr > 0 else 0.0
+    start = args.warmup_steps if args.lr_schedule == "cosine" else int(round(args.lr_decay_start * args.max_steps))
+    start = max(start, args.warmup_steps)
+    if step < start:
+        return warm
+    progress = min(1.0, (step - start) / max(1, args.max_steps - start))
+    return warm * (min_ratio + (1.0 - min_ratio) * 0.5 * (1.0 + math.cos(math.pi * progress)))
+
+
 def sigma_table(args):
     """Training sigmas of the scheduler (same table as the diffusers example), descending."""
     sched = FlowMatchEulerDiscreteScheduler.from_pretrained(args.base_model, subfolder="scheduler")
     return sched.sigmas.clone().float()
 
 
-def sample_sigma(args, sigmas, generator, pool="unspecified"):
-    """Training sigma ([1] tensor) of one sample of the given pool."""
+def sample_sigma(args, sigmas, generator, pool="unspecified", designated_mean=None):
+    """Training sigma ([1] tensor) of one sample of the given pool.
+
+    designated_mean: mean of the designated logit-normal density at this step
+    (--designated-sigma-mean-schedule); None = --designated-sigma-mean.
+    """
     if pool == "designated" and args.designated_sigma == "logit_normal":
         # drawn directly in sigma space: a positive mean means more high-noise samples
-        z = torch.randn(1, generator=generator) * args.designated_sigma_std + args.designated_sigma_mean
+        mean = args.designated_sigma_mean if designated_mean is None else designated_mean
+        z = torch.randn(1, generator=generator) * args.designated_sigma_std + mean
         return torch.sigmoid(z).clamp(float(sigmas.min()), float(sigmas.max()))
     u = compute_density_for_timestep_sampling(weighting_scheme=args.weighting_scheme, batch_size=1,
                                               logit_mean=args.logit_mean, logit_std=args.logit_std,
@@ -819,7 +908,19 @@ def main():
     if role is not None:
         groups.append({"params": [role.e_main], "lr": args.role_lr, "weight_decay": 0.0})
     optimizer = torch.optim.AdamW(groups, betas=(0.9, 0.999), eps=1e-8)
-    lr_sched = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: min(1.0, (s + 1) / max(1, args.warmup_steps)))
+    lr_sched = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: lr_factor(s, args))
+    sigma_mean_schedule = (ValueSchedule(args.designated_sigma_mean_schedule)
+                           if args.designated_sigma_mean_schedule else None)
+    if args.designated_sigma_mean_schedule and args.designated_sigma != "logit_normal":
+        raise ValueError("--designated-sigma-mean-schedule needs --designated-sigma logit_normal")
+    if args.lr_schedule != "constant":
+        marks = [0, args.warmup_steps, int(args.lr_decay_start * args.max_steps), int(0.8 * args.max_steps),
+                 args.max_steps - 1]
+        print(f"lr schedule {args.lr_schedule}: " + ", ".join(
+            f"step {m}: {args.lr * lr_factor(m, args):.2e}" for m in sorted(set(marks))))
+    if sigma_mean_schedule is not None:
+        print(f"designated sigma mean schedule {sigma_mean_schedule.spec!r}: " + ", ".join(
+            f"{x:.2f}: {sigma_mean_schedule(x):.2f}" for x in (0, 0.5, 0.6, 0.7, 0.75, 1.0)))
     trainable = [p for g in groups for p in g["params"]]
     broadcast_parameters(trainable)       # identical start on every GPU
     torch.manual_seed(args.seed + RANK)   # from here on: own noise per GPU (rank 0 = single GPU)
@@ -888,13 +989,14 @@ def main():
     t0 = time.time()
     while step < args.max_steps:
         p_unspec = schedule(step / args.max_steps)
+        sigma_mean = sigma_mean_schedule(step / args.max_steps) if sigma_mean_schedule is not None else None
         for _ in range(args.grad_accum):
             row, target = sampler.sample(p_unspec)
             ex = make_example(row, target, store, args.role, data_rng, shuffle=not args.no_shuffle,
                               aug_prob=args.ref_aug_prob, aug_on=args.ref_aug_on)
             if args.ref_aug_prob > 0:
                 window["ref_aug_share"].append(sum(a is not None for a in ex["augs"]) / len(ex["augs"]))
-            sigma = sample_sigma(args, sigmas, sigma_gen, ex["pool"])
+            sigma = sample_sigma(args, sigmas, sigma_gen, ex["pool"], designated_mean=sigma_mean)
             window[f"sigma_{ex['pool']}"].append(float(sigma))
             loss = forward_loss(transformer, role, ex, sigma, None, args)
             (loss / args.grad_accum).backward()
@@ -913,6 +1015,7 @@ def main():
             merged = gather_window(window)  # samples of every GPU
             rec = {"step": step, **{k: sum(v) / len(v) for k, v in merged.items() if v},
                    "p_unspec": p_unspec, "lr": lr_sched.get_last_lr()[0],
+                   **({"sigma_mean_designated": sigma_mean} if sigma_mean is not None else {}),
                    "sec_per_step": (time.time() - t0) / args.log_every}
             if role is not None:
                 rec["e_main_norm"] = role.e_main.detach().norm().item()
